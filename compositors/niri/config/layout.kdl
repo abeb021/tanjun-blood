@@ -1,0 +1,25 @@
+layout {
+    gaps 0
+    // The palette below overrides these. They only show until the first paint.
+    background-color "#1b1b1f"
+    focus-ring {
+        off
+    }
+    border {
+        width 2
+        active-color "#e0e0e0"
+        inactive-color "#252525"
+    }
+}
+
+// Written at runtime: by matugen for "From wall", by tanjun-paint.py for a
+// named preset. Includes merge into the layout above, so only the colours
+// listed here change. Top-level, because niri rejects an include nested inside
+// another section; optional, so the config is valid before the first paint.
+// niri expands `~` but not XDG_CONFIG_HOME, and a relative path cannot climb
+// out of the ~/.config/niri/tanjun symlink (niri resolves `..` in the checkout).
+// A custom XDG_CONFIG_HOME layout needs this path adjusted to its config root.
+include optional=true "~/.config/niri/tanjun-colors.kdl"
+
+prefer-no-csd
+screenshot-path "~/Pictures/Screenshots/screenshot_%Y-%m-%d_%H-%M-%S.png"
