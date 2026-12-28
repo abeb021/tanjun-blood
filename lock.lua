@@ -359,14 +359,13 @@ local function lockView(monitor)
   return stack(root)
 end
 
--- PAM from the old Tanjun install if present; bloodshell 0.1.x uses the login
--- service unless the engine has the custom config directory support.
+-- PAM from the old Tanjun install if present; otherwise use bloodshell's login
+-- service.
 local pam_dir = Config.paths.pamDir
 local has_pam = type(__read) == "function" and __read(pam_dir .. "/password.conf") ~= nil
 lock_screen {
-  experimental = true,
   pam_dir = has_pam and pam_dir or nil,
-  pam_service = has_pam and "password.conf" or nil,
+  pam = has_pam and "password.conf" or nil,
   view = function(monitor) return lockView(monitor) end,
 }
 

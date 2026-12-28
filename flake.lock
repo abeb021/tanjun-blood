@@ -7,16 +7,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1798479494,
-        "narHash": "sha256-ez+f65MMZ2k88soY3R+k8zQQXKgIwwjQ2NqRxsyeXlQ=",
+        "lastModified": 1798492836,
+        "narHash": "sha256-4HipT6Tmr97A8a1vkb7QNYvVs6+BKBLODpvf+S167F8=",
         "owner": "abeb021",
         "repo": "bloodshell",
-        "rev": "9d6fb57852f2cca28437ea34020e2b0cc5acddf6",
+        "rev": "bce42d3d36c5110c785cf665685352a57660a2dd",
         "type": "github"
       },
       "original": {
         "owner": "abeb021",
-        "ref": "tanjun",
+        "ref": "nix-libraries-hash",
         "repo": "bloodshell",
         "type": "github"
       }

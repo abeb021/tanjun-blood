@@ -23,10 +23,8 @@ and compositor integration that run on top of it.
 
 ## Prerequisites
 
-- [bloodshell](https://github.com/NachoOsella/bloodshell) on `PATH` with the
-  `tanjun` integration branch of the fork (PR #5 niri support + PR #6 private
-  PAM lock): `github:abeb021/bloodshell/tanjun` (or build that branch from
-  source). The flake input uses it until both PRs merge upstream.
+- [bloodshell](https://github.com/NachoOsella/bloodshell) on `PATH` (v0.1.5 or
+  newer). The flake input uses the upstream repository directly.
 - A Wayland session running **niri** or **Hyprland**.
 - Common runtime tools: `bash`, `python3`, `cliphist`, `wl-clipboard`,
   `brightnessctl`, `playerctl`, `libnotify` (`notify-send`), `matugen`
@@ -206,15 +204,15 @@ second instance with the default config path.
   `$HOME/.local/share/tanjun-blood`) instead of `quickshell`. The old
   `~/.local/share/tanjun` and `~/.config/quickshell` links are no longer used
   and can be removed after switching.
-- **Lock changed.** Bloodshell's lock is experimental and off unless the
-  config enables `lock_screen`. It checks passwords through PAM via
+- **Lock changed.** Bloodshell's built-in lock is configured by `lock_screen`
+  in this config. It checks passwords through PAM via
   `bloodshell verify-password`. When
   `${XDG_CONFIG_HOME:-$HOME/.config}/tanjun/pam/password.conf` exists (installed
   by `setup.sh`, the Nix modules, or Tanjun before) the lock uses that private
-  directory and service; otherwise it falls back to the system `login`
-  service. The `pam/` files keep Tanjun's faillock + unix stack. Fingerprint
-  unlocking is not wired separately: it only works if the chosen PAM stack
-  invokes `pam_fprintd` (the separate `fingerprint.conf` attempt from
+  directory with `pam = "password.conf"`; otherwise it falls back to the system
+  `login` service. The `pam/` files keep Tanjun's faillock + unix stack.
+  Fingerprint unlocking is not wired separately: it only works if the chosen
+  PAM stack invokes `pam_fprintd` (the separate `fingerprint.conf` attempt from
   Quickshell would need engine support for two concurrent PAM conversations),
   and dead keys have the limitations documented in bloodshell's lock
   documentation.
@@ -223,10 +221,10 @@ second instance with the default config path.
   compositor config, replace `quickshell` IPC calls with `bloodshell ipc call
   tanjun ...` and the old `~/.local/share/tanjun/...` paths with
   `~/.local/share/tanjun-blood/...` (or `${XDG_DATA_HOME:-$HOME/.local/share}/tanjun-blood/...`).
-- **Engine requirement.** niri handling needs PR #5 and the private PAM lock
-  needs PR #6 (both in `abeb021/bloodshell/tanjun` until merged upstream).
-  One bloodshell instance runs per Wayland display, matching the compositor's
-  IPC socket.
+- **Engine requirement.** Needs bloodshell v0.1.5 or newer from
+  [NachoOsella/bloodshell](https://github.com/NachoOsella/bloodshell). One
+  bloodshell instance runs per Wayland display, matching the compositor's IPC
+  socket.
 
 ## Credits
 
