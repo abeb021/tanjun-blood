@@ -1,6 +1,6 @@
-# Tanjun Blood
+# Tanjun Desktop
 
-Tanjun Blood is the Tanjun desktop configuration ported to the
+Tanjun Desktop is the Tanjun shell configuration ported to the
 [bloodshell](https://github.com/NachoOsella/bloodshell) engine. It is a
 configuration repository, not an engine or a fork of bloodshell: the engine is
 a separate program, and this repository contains the layers, themes, scripts
@@ -56,7 +56,7 @@ bloodshell shot . out.png
 The compositor keybinds and autostart in `compositors/` call:
 
 ```sh
-bloodshell run "$HOME/.local/share/tanjun-blood"
+bloodshell run "$HOME/.local/share/tanjun-desktop"
 bloodshell ipc call tanjun toggleLauncher
 bloodshell ipc call tanjun toggleSidebar
 bloodshell reload
@@ -79,8 +79,8 @@ bash scripts/setup.sh              # detect from the current session
 
 The script:
 
-- links this checkout to `${XDG_DATA_HOME:-$HOME/.local/share}/tanjun-blood`;
-- writes the `tanjun-blood` launcher to `${XDG_BIN_HOME:-$HOME/.local/bin}`
+- links this checkout to `${XDG_DATA_HOME:-$HOME/.local/share}/tanjun-desktop`;
+- writes the `tanjun-desktop` launcher to `${XDG_BIN_HOME:-$HOME/.local/bin}`
   (it runs `bloodshell run` with the linked checkout);
 - installs `Tanjun Seal` to `${XDG_DATA_HOME:-$HOME/.local/share}/fonts/` and
   refreshes the font cache when `fc-cache` is available;
@@ -103,7 +103,7 @@ It does not modify your running session or overwrite existing
 `output.kdl` / `active_theme.lua` / `tanjun-colors.kdl`.
 
 After setup, start a new compositor session (or run `bloodshell run
-"$HOME/.local/share/tanjun-blood"` / `tanjun-blood`). Compositor config changes
+"$HOME/.local/share/tanjun-desktop"` / `tanjun-desktop`). Compositor config changes
 take effect on session start; `Super+Shift+R` runs `bloodshell reload` for the
 shell config. If you use a custom `XDG_CONFIG_HOME`, adjust
 `~/.config/niri/tanjun-colors.kdl` in `compositors/niri/config/layout.kdl` and
@@ -116,8 +116,8 @@ repository as a flake input:
 
 ```nix
 {
-  inputs.tanjun-blood = {
-    url = "github:abeb021/tanjun-blood";
+  inputs.tanjun-desktop = {
+    url = "github:abeb021/tanjun-desktop";
     inputs.nixpkgs.follows = "nixpkgs";
   };
 }
@@ -130,9 +130,9 @@ nix build .#
 nix run .#
 ```
 
-`packages.<system>.default` (`tanjun-blood`) installs the configuration tree
-and a `tanjun-blood` wrapper around `bloodshell run`. The wrapper uses
-`${XDG_DATA_HOME:-$HOME/.local/share}/tanjun-blood` when that link exists
+`packages.<system>.default` (`tanjun-desktop`) installs the configuration tree
+and a `tanjun-desktop` wrapper around `bloodshell run`. The wrapper uses
+`${XDG_DATA_HOME:-$HOME/.local/share}/tanjun-desktop` when that link exists
 (Home Manager or `setup.sh`) and otherwise falls back to the packaged config.
 `packages.<system>.tanjun-seal-font` installs the font.
 
@@ -141,18 +141,18 @@ and a `tanjun-blood` wrapper around `bloodshell run`. The wrapper uses
 ```nix
 { inputs, ... }:
 {
-  imports = [ inputs.tanjun-blood.homeManagerModules.default ];
+  imports = [ inputs.tanjun-desktop.homeManagerModules.default ];
 
-  programs.tanjun-blood = {
+  programs.tanjun-desktop = {
     enable = true;
     compositor = "niri"; # or "hyprland" (default)
-    # checkout = "/home/you/Programming/tanjun-blood"; # live edits
+    # checkout = "/home/you/Programming/tanjun-desktop"; # live edits
   };
 }
 ```
 
 The module installs the wrapper, engine, seal font, helper tools and the
-runtime fonts, links `${xdg.dataHome}/tanjun-blood` to `checkout`, creates the
+runtime fonts, links `${xdg.dataHome}/tanjun-desktop` to `checkout`, creates the
 state and walls directories, migrates a legacy state file when the new one is
 missing (seeding defaults only when both are absent), and writes the same
 compositor stub as `setup.sh`. PAM files are installed under
@@ -166,9 +166,9 @@ switching, because both write the same compositor stub and data/state paths.
 ```nix
 { inputs, ... }:
 {
-  imports = [ inputs.tanjun-blood.nixosModules.default ];
+  imports = [ inputs.tanjun-desktop.nixosModules.default ];
 
-  programs.tanjun-blood = {
+  programs.tanjun-desktop = {
     enable = true;
     compositor = "niri";
   };
@@ -200,8 +200,8 @@ second instance with the default config path.
   `compositors/` have already been updated. The reload shortcut now runs
   `bloodshell reload`.
 - **Startup changed.** Compositor autostart launches
-  `bloodshell run "$XDG_DATA_HOME/tanjun-blood"` (falling back to
-  `$HOME/.local/share/tanjun-blood`) instead of `quickshell`. The old
+  `bloodshell run "$XDG_DATA_HOME/tanjun-desktop"` (falling back to
+  `$HOME/.local/share/tanjun-desktop`) instead of `quickshell`. The old
   `~/.local/share/tanjun` and `~/.config/quickshell` links are no longer used
   and can be removed after switching.
 - **Lock changed.** Bloodshell's built-in lock is configured by `lock_screen`
@@ -220,7 +220,7 @@ second instance with the default config path.
   `compositors/` in this repository; if you had copied rules into your own
   compositor config, replace `quickshell` IPC calls with `bloodshell ipc call
   tanjun ...` and the old `~/.local/share/tanjun/...` paths with
-  `~/.local/share/tanjun-blood/...` (or `${XDG_DATA_HOME:-$HOME/.local/share}/tanjun-blood/...`).
+  `~/.local/share/tanjun-desktop/...` (or `${XDG_DATA_HOME:-$HOME/.local/share}/tanjun-desktop/...`).
 - **Engine requirement.** Needs bloodshell v0.1.5 or newer from
   [NachoOsella/bloodshell](https://github.com/NachoOsella/bloodshell). One
   bloodshell instance runs per Wayland display, matching the compositor's IPC

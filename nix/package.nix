@@ -18,19 +18,19 @@ let
     gnugrep
   ];
 
-  wrapper = writeShellScript "tanjun-blood" ''
+  wrapper = writeShellScript "tanjun-desktop" ''
     export PATH="${runtimePath}:$PATH"
     # Run the linked checkout when there is one, otherwise the packaged config.
-    data="''${XDG_DATA_HOME:-$HOME/.local/share}/tanjun-blood"
+    data="''${XDG_DATA_HOME:-$HOME/.local/share}/tanjun-desktop"
     if [ ! -d "$data" ]; then
       self="$(dirname "$(readlink -f "$0")")"
-      data="$self/../share/tanjun-blood"
+      data="$self/../share/tanjun-desktop"
     fi
     exec ${lib.getExe engine} run "$@" "$data"
   '';
 in
 stdenvNoCC.mkDerivation {
-  pname = "tanjun-blood";
+  pname = "tanjun-desktop";
   version = "0.1.0";
 
   # The whole tree is copied so live additions such as init.lua are included.
@@ -42,7 +42,7 @@ stdenvNoCC.mkDerivation {
   installPhase = ''
     runHook preInstall
 
-    dest="$out/share/tanjun-blood"
+    dest="$out/share/tanjun-desktop"
     mkdir -p "$dest" "$out/bin"
 
     for f in *.lua; do
@@ -63,7 +63,7 @@ stdenvNoCC.mkDerivation {
       find "$dest/compositors" -type f -name '*.sh' -exec chmod +x {} +
     fi
 
-    install -m755 ${wrapper} "$out/bin/tanjun-blood"
+    install -m755 ${wrapper} "$out/bin/tanjun-desktop"
 
     runHook postInstall
   '';
@@ -73,8 +73,8 @@ stdenvNoCC.mkDerivation {
   };
 
   meta = {
-    description = "Tanjun desktop configuration for the bloodshell engine";
-    mainProgram = "tanjun-blood";
+    description = "Tanjun Desktop configuration for the bloodshell engine";
+    mainProgram = "tanjun-desktop";
     platforms = lib.platforms.linux;
   };
 }

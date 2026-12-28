@@ -1,4 +1,4 @@
--- Tanjun Blood: the Tanjun desktop as a bloodshell configuration.
+-- Tanjun Desktop: the Tanjun shell as a bloodshell configuration.
 local Config = require("config")
 local Theme = require("theme")
 require("motion")

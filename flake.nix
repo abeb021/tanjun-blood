@@ -1,5 +1,5 @@
 {
-  description = "Tanjun Blood — Tanjun desktop configuration for the bloodshell engine";
+  description = "Tanjun Desktop — the Tanjun desktop configuration for the bloodshell engine";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -29,12 +29,12 @@
         let
           pkgs = pkgsFor system;
           engine = bloodshell.packages.${system}.default;
-          tanjun-blood = pkgs.callPackage ./nix/package.nix { inherit engine; };
+          tanjun-desktop = pkgs.callPackage ./nix/package.nix { inherit engine; };
         in
         {
-          inherit tanjun-blood;
+          inherit tanjun-desktop;
           tanjun-seal-font = pkgs.callPackage ./nix/font.nix { };
-          default = tanjun-blood;
+          default = tanjun-desktop;
         };
     in
     {
@@ -44,13 +44,13 @@
         inherit self;
         bloodshell = bloodshell.packages;
       };
-      homeManagerModules.tanjun-blood = self.homeManagerModules.default;
+      homeManagerModules.tanjun-desktop = self.homeManagerModules.default;
 
       nixosModules.default = import ./nix/nixos.nix {
         inherit self;
         bloodshell = bloodshell.packages;
       };
-      nixosModules.tanjun-blood = self.nixosModules.default;
+      nixosModules.tanjun-desktop = self.nixosModules.default;
 
       formatter = forAllSystems (system: (pkgsFor system).nixfmt-rfc-style);
     };

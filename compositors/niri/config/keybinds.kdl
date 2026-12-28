@@ -35,7 +35,7 @@ binds {
 
     Mod+V hotkey-overlay-title="Clipboard" { spawn "bloodshell" "ipc" "call" "tanjun" "toggleClipboard"; }
     Mod+Shift+V { spawn "sh" "-c" "cliphist wipe && notify-send Clipboard 'All clipboard history cleared'"; }
-    Mod+Shift+R { spawn "sh" "-c" "exec \"${XDG_DATA_HOME:-$HOME/.local/share}/tanjun-blood/compositors/niri/scripts/reload-shell.sh\""; }
+    Mod+Shift+R { spawn "sh" "-c" "exec \"${XDG_DATA_HOME:-$HOME/.local/share}/tanjun-desktop/compositors/niri/scripts/reload-shell.sh\""; }
 
     Mod+1 { focus-workspace 1; }
     Mod+2 { focus-workspace 2; }
@@ -69,7 +69,7 @@ binds {
     XF86MonBrightnessUp allow-when-locked=true repeat=true { spawn "brightnessctl" "-e" "set" "5%+"; }
     XF86MonBrightnessDown allow-when-locked=true repeat=true { spawn "brightnessctl" "-e" "set" "5%-"; }
 
-    Mod+B { spawn "sh" "-c" "exec \"${XDG_DATA_HOME:-$HOME/.local/share}/tanjun-blood/scripts/bluetooth.sh\""; }
+    Mod+B { spawn "sh" "-c" "exec \"${XDG_DATA_HOME:-$HOME/.local/share}/tanjun-desktop/scripts/bluetooth.sh\""; }
 
     Mod+Ctrl+A hotkey-overlay-title="Audio" { spawn "bloodshell" "ipc" "call" "tanjun" "toggleAudio"; }
     Mod+Ctrl+W hotkey-overlay-title="Network" { spawn "bloodshell" "ipc" "call" "tanjun" "toggleNetwork"; }

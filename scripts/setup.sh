@@ -11,7 +11,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 CFG="${XDG_CONFIG_HOME:-$HOME/.config}"
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/tanjun"
-DATA="${XDG_DATA_HOME:-$HOME/.local/share}/tanjun-blood"
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}/tanjun-desktop"
 FONT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/fonts"
 BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
 NIRI="$CFG/niri"
@@ -115,17 +115,17 @@ install_font() {
 
 install_wrapper() {
   mkdir -p "$BIN_DIR" || die "could not create $BIN_DIR"
-  if ! write_file_atomic "$BIN_DIR/tanjun-blood" 755 <<'EOF'
+  if ! write_file_atomic "$BIN_DIR/tanjun-desktop" 755 <<'EOF'
 #!/bin/sh
-# Run Tanjun Blood from the linked checkout. Options such as --gpu go to
+# Run Tanjun Desktop from the linked checkout. Options such as --gpu go to
 # `bloodshell run` before the config folder.
-data="${XDG_DATA_HOME:-$HOME/.local/share}/tanjun-blood"
+data="${XDG_DATA_HOME:-$HOME/.local/share}/tanjun-desktop"
 exec bloodshell run "$@" "$data"
 EOF
   then
-    die "could not write $BIN_DIR/tanjun-blood"
+    die "could not write $BIN_DIR/tanjun-desktop"
   fi
-  echo "wrapper $BIN_DIR/tanjun-blood"
+  echo "wrapper $BIN_DIR/tanjun-desktop"
 }
 
 seed_state() {
@@ -212,7 +212,7 @@ attach_niri() {
   fi
   backup_stub "$stub" || die "could not back up $stub"
   if ! write_file_atomic "$stub" 644 <<'EOF'
-// Tanjun Blood. Outputs: output.kdl
+// Tanjun Desktop. Outputs: output.kdl
 include "tanjun/config.kdl"
 include "output.kdl"
 EOF
@@ -256,10 +256,10 @@ attach_hyprland() {
   fi
   backup_stub "$stub" || die "could not back up $stub"
   if ! write_file_atomic "$stub" 644 <<'EOF'
--- Tanjun Blood. Monitors: ~/.config/hypr/monitors.lua
+-- Tanjun Desktop. Monitors: ~/.config/hypr/monitors.lua
 local home = os.getenv("HOME") or ""
 local data = os.getenv("XDG_DATA_HOME") or (home .. "/.local/share")
-dofile(data .. "/tanjun-blood/compositors/hyprland/hyprland.lua")
+dofile(data .. "/tanjun-desktop/compositors/hyprland/hyprland.lua")
 EOF
   then
     die "could not write $stub"
@@ -334,7 +334,7 @@ fi
 echo
 echo "attached  compositor: $COMPOSITOR"
 echo "  config    $DATA -> $ROOT"
-echo "  wrapper   $BIN_DIR/tanjun-blood"
+echo "  wrapper   $BIN_DIR/tanjun-desktop"
 echo "  font      $FONT_DIR/tanjun-seal.ttf"
 echo "  state     $STATE/state.json"
 if [[ "$COMPOSITOR" == niri ]]; then

@@ -24,8 +24,8 @@ paths.legacyStateFile = paths.configDir .. "/state.json"
 paths.wallsDir = paths.stateDir .. "/walls"
 paths.legacyWallsDir = paths.configHome .. "/hypr/assets/wallpapers"
 paths.pamDir = paths.configDir .. "/pam"
-paths.dataDir = paths.dataHome .. "/tanjun-blood"
-paths.cacheDir = paths.cacheHome .. "/tanjun-blood"
+paths.dataDir = paths.dataHome .. "/tanjun-desktop"
+paths.cacheDir = paths.cacheHome .. "/tanjun-desktop"
 
 local DEFAULTS = {
   clock = { zones = {}, twelveHour = false },

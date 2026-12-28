@@ -8,12 +8,12 @@
 }:
 
 let
-  cfg = config.programs.tanjun-blood;
+  cfg = config.programs.tanjun-desktop;
   system = pkgs.stdenv.hostPlatform.system;
 in
 {
-  options.programs.tanjun-blood = {
-    enable = lib.mkEnableOption "system packages commonly used with Tanjun Blood";
+  options.programs.tanjun-desktop = {
+    enable = lib.mkEnableOption "system packages commonly used with Tanjun Desktop";
 
     compositor = lib.mkOption {
       type = lib.types.enum [
