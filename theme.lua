@@ -4,13 +4,20 @@ local Config = require("config")
 local P = Config.paths
 local Cfg = Config.C
 
-local function read_json(path)
+local function read_text(path)
   if type(__read) ~= "function" then return nil end
-  local text = __read(path)
-  if not text or #text == 0 then return nil end
+  return __read(path)
+end
+
+local function decode_table(text)
+  if type(text) ~= "string" or #text == 0 then return nil end
   local ok, v = pcall(json.decode, text)
   if ok and type(v) == "table" then return v end
   return nil
+end
+
+local function read_json(path)
+  return decode_table(read_text(path))
 end
 
 local function copy(v)
@@ -85,7 +92,16 @@ end
 
 local M = { presets = PRESETS }
 
-local saved = read_json(P.stateFile) or {}
+local saved
+local stateText = read_text(P.stateFile)
+if stateText ~= nil then
+  saved = decode_table(stateText)
+else
+  -- Quickshell kept state.json next to config.json before the move to XDG state.
+  local legacy = P.legacyStateFile or ((P.configDir or P.config or "") .. "/state.json")
+  saved = read_json(legacy)
+end
+saved = saved or {}
 local kind, name, label, pal, wall, wallStill = "dark", "monochrome", "Monochrome", enrich(FALLBACK), "", ""
 if saved.name == "wall" and saved.accent then
   kind, name, label = "wall", "wall", "From wall"

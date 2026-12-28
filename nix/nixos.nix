@@ -40,6 +40,13 @@ in
           pkgs.brightnessctl
           pkgs.playerctl
           pkgs.libqalculate
+          pkgs.curl
+          pkgs.fontconfig
+          pkgs.bluez
+          pkgs.ffmpeg
+          pkgs.mpvpaper
+          pkgs.kitty
+          pkgs.yazi
         ]
         ++ lib.optionals (cfg.compositor == "hyprland") [
           pkgs.hyprsunset
@@ -51,6 +58,15 @@ in
           pkgs.swaybg
           pkgs.xwayland-satellite
         ];
+
+        fonts = {
+          fontconfig.enable = lib.mkDefault true;
+          packages = [
+            pkgs.jetbrains-mono
+            pkgs.noto-fonts-cjk-sans
+            pkgs.nerd-fonts.symbols-only
+          ];
+        };
 
         xdg.portal = {
           enable = lib.mkDefault true;

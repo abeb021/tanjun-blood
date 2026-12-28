@@ -2,22 +2,22 @@
 local Config = require("config")
 
 local PAGES = {
-  { key = "system", label = "SYSTEM", about = "Host, CPU, GPU, memory and storage." },
-  { key = "sound", label = "SOUND", about = "Output, microphone and per-program volume." },
-  { key = "network", label = "NETWORK", about = "Wi-Fi, VPN and connection state." },
-  { key = "bluetooth", label = "BLUETOOTH", about = "Adapter and paired devices." },
-  { key = "screen", label = "SCREEN", about = "Desk layout, brightness, night light and outputs." },
-  { key = "battery", label = "POWER", about = "Battery and idle timers." },
-  { key = "clock", label = "CLOCK", about = "Clock format and extra time zones." },
-  { key = "font", label = "FONT", about = "UI, Japanese and icon typefaces." },
-  { key = "style", label = "STYLE", about = "Bar edge, material, chrome and motion." },
-  { key = "color", label = "COLOR", about = "Wallpaper colors and palette skins." },
+  { key = "system", label = "System", icon = "󰒓", about = "Host, kernel, and session" },
+  { key = "sound", label = "Sound", icon = "", about = "Volume, outputs, microphones" },
+  { key = "screen", label = "Screen", icon = "󰍹", about = "Outputs, scale, and night light" },
+  { key = "battery", label = "Battery", icon = "󰁹", about = "Idle, dim, lock, and sleep" },
+  { key = "network", label = "Network", icon = "󰖩", about = "Wi-Fi, VPN, and scanning" },
+  { key = "bluetooth", label = "Bluetooth", icon = "󰂯", about = "Adapter, devices, and pairing" },
+  { key = "font", label = "Font", icon = "󰛖", about = "Families, icons, and UI size" },
+  { key = "clock", label = "Clock", icon = "󰥔", about = "Clock format and time zones" },
+  { key = "style", label = "Style", icon = "󰀼", about = "Chrome, motion, and speed" },
+  { key = "color", label = "Color", icon = "󰏘", about = "Palettes and wallpaper" },
 }
 local page_keys = {}
 for i, p in ipairs(PAGES) do page_keys[i] = p.key end
 
 local Ui = state {
-  popout = "", popoutMonitor = "", popoutAnchor = "",
+  popout = "", popoutMonitor = "", popoutAnchor = "", popoutKeep = "",
   sidebar = false, sidebarMonitor = "",
   launcher = false, launcherMonitor = "",
   clipboard = false, clipboardMonitor = "",
@@ -29,12 +29,24 @@ local Ui = state {
   dnd = require("config").C.notifications.dnd == true,
   locked = false,
   overviewPick = "", overviewCount = 0,
+  overviewNudge = 0, overviewCommit = 0,
+  launcherReady = false, clipboardReady = false, overviewReady = false,
+  settingsReady = false, sidebarReady = false,
+  launcherCatchAway = false,
   barDragging = false, barDragEdge = "", barDragX = 0, barDragY = 0,
   hoverPop = false, hoverButton = "", hoverCard = "",
 }
 
 Ui.pages = PAGES
 Ui.pageKeys = page_keys
+
+local function setReady(kind)
+  Ui.launcherReady = kind == "launcher"
+  Ui.clipboardReady = kind == "clipboard"
+  Ui.overviewReady = kind == "overview"
+  Ui.settingsReady = kind == "settings"
+  Ui.sidebarReady = kind == "sidebar"
+end
 
 local function focused()
   local ok, comp = pcall(require, "compositor")
@@ -48,7 +60,7 @@ function Ui.pageOk(id)
 end
 
 function Ui.closeMenus()
-  Ui.popout, Ui.popoutMonitor, Ui.popoutAnchor = "", "", ""
+  Ui.popout, Ui.popoutMonitor, Ui.popoutAnchor, Ui.popoutKeep = "", "", "", ""
   Ui.sidebar, Ui.sidebarMonitor = false, ""
   Ui.launcher, Ui.launcherMonitor = false, ""
   Ui.clipboard, Ui.clipboardMonitor = false, ""
@@ -57,20 +69,21 @@ function Ui.closeMenus()
   Ui.wallsOpen = false
   Ui.overviewPick, Ui.overviewCount = "", 0
   Ui.hoverPop, Ui.hoverButton, Ui.hoverCard = false, "", ""
+  setReady(nil)
 end
 
 function Ui.togglePopout(name, monitor)
   if Ui.popout == name and (not monitor or Ui.popoutMonitor == monitor) then
-    Ui.popout, Ui.popoutMonitor, Ui.popoutAnchor = "", "", ""
+    Ui.closeMenus()
     return
   end
   local target = monitor or focused()
   Ui.closeMenus()
-  Ui.popout, Ui.popoutMonitor = name, target
+  Ui.popout, Ui.popoutMonitor, Ui.popoutKeep = name, target, name
 end
 
 function Ui.closePopout()
-  Ui.popout, Ui.popoutMonitor, Ui.popoutAnchor = "", "", ""
+  Ui.popout, Ui.popoutMonitor, Ui.popoutAnchor, Ui.popoutKeep = "", "", "", ""
 end
 
 function Ui.toggleSidebar(monitor)
@@ -78,6 +91,7 @@ function Ui.toggleSidebar(monitor)
   local target = monitor or focused()
   Ui.closeMenus()
   Ui.sidebar, Ui.sidebarMonitor = true, target
+  setReady("sidebar")
 end
 
 function Ui.toggleLauncher(monitor)
@@ -85,6 +99,7 @@ function Ui.toggleLauncher(monitor)
   local target = monitor or focused()
   Ui.closeMenus()
   Ui.launcher, Ui.launcherMonitor = true, target
+  setReady("launcher")
 end
 
 function Ui.toggleClipboard(monitor)
@@ -92,28 +107,45 @@ function Ui.toggleClipboard(monitor)
   local target = monitor or focused()
   Ui.closeMenus()
   Ui.clipboard, Ui.clipboardMonitor = true, target
+  setReady("clipboard")
 end
 
 function Ui.toggleOverview(monitor)
-  if Ui.overview then Ui.closeMenus(); return end
+  if Ui.overview then
+    -- Super+Tab while the overview is open advances the pick instead of closing it.
+    Ui.overviewNudge = (Ui.overviewNudge or 0) + 1
+    return
+  end
   local target = monitor or focused()
   Ui.closeMenus()
+  Ui.overviewPick, Ui.overviewCount = "", 0
   Ui.overview, Ui.overviewMonitor = true, target
+  setReady("overview")
+end
+
+function Ui.confirmOverview()
+  if not Ui.overview then return end
+  Ui.overviewCommit = (Ui.overviewCommit or 0) + 1
 end
 
 function Ui.toggleSettings(monitor)
   if Ui.settings then Ui.closeMenus(); return end
+  if not Ui.pageOk(Ui.settingsPage) then Ui.settingsPage = "system" end
   local target = monitor or focused()
   Ui.closeMenus()
   Ui.settings, Ui.settingsMonitor = true, target
+  setReady("settings")
 end
 
 function Ui.openSettingsPage(id, monitor)
-  if id and Ui.pageOk(id) then Ui.settingsPage = id end
+  if type(id) ~= "string" or not Ui.pageOk(id) then return end
+  Ui.settingsPage = id
   if Ui.settings and (not monitor or Ui.settingsMonitor == monitor) then return end
   local target = monitor or focused()
   Ui.closeMenus()
+  Ui.settingsPage = id
   Ui.settings, Ui.settingsMonitor = true, target
+  setReady("settings")
 end
 
 function Ui.toggleDnd()
@@ -129,8 +161,12 @@ function Ui.setDnd(on)
 end
 
 function Ui.openWalls()
+  local target = (Ui.sidebar and Ui.sidebarMonitor ~= "") and Ui.sidebarMonitor or focused()
+  Ui.closeMenus()
+  Ui.wallFolder = Config.paths.wallsDir or Ui.wallFolder
+  Ui.sidebar, Ui.sidebarMonitor = true, target
   Ui.wallsOpen = true
-  Ui.sidebar, Ui.sidebarMonitor = true, Ui.sidebarMonitor ~= "" and Ui.sidebarMonitor or focused()
+  setReady("sidebar")
 end
 
 function Ui.setWallFolder(path)

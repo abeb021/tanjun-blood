@@ -17,7 +17,7 @@ local function filterFor(list, monitorName)
       local o = w.output
       local include
       if o == nil or o == "" then
-        include = focused == "" or tostring(monitorName) == focused
+        include = true
       else
         include = tostring(o) == tostring(monitorName)
       end
@@ -83,7 +83,6 @@ end
 local S = state { index = 1 }
 local O = {}
 
-local picked = false
 local winWatch = nil
 local wasOpen = false
 
@@ -103,16 +102,31 @@ local function publish()
   Ui.overviewCount = n
 end
 
-local function pickFocused()
-  local list = listFor(activeMonitor())
-  if #list == 0 then return false end
+local function clampIndex(list)
+  local n = #list
+  if n == 0 then
+    if S.index ~= 1 then S.index = 1 end
+    return
+  end
+  local at = tonumber(S.index) or 1
+  if at < 1 then at = 1 elseif at > n then at = n end
+  if at ~= S.index then S.index = at end
+end
+
+-- Overview opens on the active window and immediately steps to the next one,
+-- so one tap of Super+Tab switches windows; a lone window stays selected.
+local function initialPick(list)
+  local n = #list
+  if n == 0 then
+    S.index = 1
+    return
+  end
   local at = 1
   for i, w in ipairs(list) do
     if w.focused then at = i; break end
   end
+  if n > 1 then at = (at % n) + 1 end
   S.index = at
-  picked = true
-  return true
 end
 
 local function activateWindow(w, index)
@@ -162,10 +176,20 @@ function O.move(delta)
   local list = listFor(activeMonitor())
   local n = #list
   if n == 0 then return end
-  picked = true
   local step = tonumber(delta) or 1
   local at = math.max(1, math.min(n, S.index))
   S.index = ((at - 1 + step) % n) + 1
+  publish()
+end
+
+function O.select(index)
+  if not Ui.overview then return end
+  local list = listFor(activeMonitor())
+  local n = #list
+  if n == 0 then return end
+  local at = tonumber(index) or 1
+  if at < 1 then at = 1 elseif at > n then at = n end
+  if S.index ~= at then S.index = at end
   publish()
 end
 
@@ -193,15 +217,16 @@ end
 
 local function startWinWatch()
   stopWinWatch()
+  if type(Compositor.refreshWindows) == "function" then pcall(Compositor.refreshWindows) end
   winWatch = watch(function()
     return listFor(activeMonitor())
-  end, function()
+  end, function(list)
     if not Ui.overview then return end
-    if not picked then pickFocused() end
+    clampIndex(list or listFor(activeMonitor()))
     publish()
   end)
   local list = listFor(activeMonitor())
-  if #list > 0 and not picked then pickFocused() end
+  initialPick(list)
   publish()
 end
 
@@ -209,9 +234,8 @@ watch(function()
   return { open = Ui.overview == true, monitor = Ui.overviewMonitor or "" }
 end, function(now)
   if now.open then
-    picked = false
-    S.index = 1
     wasOpen = true
+    S.index = 1
     startWinWatch()
   else
     if wasOpen or Ui.overviewPick ~= "" or Ui.overviewCount ~= 0 then
@@ -219,13 +243,23 @@ end, function(now)
       Ui.overviewPick = ""
       Ui.overviewCount = 0
     end
-    picked = false
     wasOpen = false
+    S.index = 1
   end
 end)
 
 watch(function() return S.index end, function()
   if Ui.overview then publish() end
+end)
+
+-- UiMode.overviewNudge: toggleOverview while open steps the pick forward.
+watch(function() return Ui.overviewNudge end, function()
+  if Ui.overview then O.move(1) end
+end)
+
+-- UiMode.overviewCommit: confirmOverview activates the picked window.
+watch(function() return Ui.overviewCommit end, function()
+  if Ui.overview then activateCurrent() end
 end)
 
 local function previewArea(w, c)
@@ -366,6 +400,9 @@ overlay {
             animate = Motion.fast,
             ease = Motion.easeOut,
             on_click = function() activateWindow(w, i) end,
+            on_hover = function(inside)
+              if inside and Ui.overview then O.select(i) end
+            end,
             col {
               w = CARD_W,
               h = CARD_H,

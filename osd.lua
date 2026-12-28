@@ -67,6 +67,7 @@ overlay {
   height = 52,
   layer = "overlay",
   click_through = true,
+  reserve = -1,
   namespace = "tanjun-osd",
   visible = function(monitor) return OSD.on == true and Ui.isFocused(monitor.name) end,
   view = function(monitor)

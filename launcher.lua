@@ -39,6 +39,14 @@ end
 
 -- Launch counts and recency, kept beside the rest of Tanjun's state.
 local launchFile = (Config.paths.stateDir or "") .. "/launches.json"
+local function normalizeTime(t)
+  t = tonumber(t) or 0
+  if t <= 0 then return 0 end
+  -- Older files stored seconds; Tanjun's Launches service stores milliseconds.
+  if t < 100000000000 then t = t * 1000 end
+  return math.floor(t + 0.5)
+end
+
 local launches = {}
 if type(__read) == "function" then
   local ok, raw = pcall(__read, launchFile)
@@ -47,18 +55,21 @@ if type(__read) == "function" then
     if good and type(data) == "table" then launches = data end
   end
 end
+for _, h in pairs(launches) do
+  if type(h) == "table" and h.t ~= nil then h.t = normalizeTime(h.t) end
+end
 
 local function launchInfo(id)
   local h = launches[id]
   if type(h) ~= "table" then return 0, 0 end
-  return tonumber(h.n) or 0, tonumber(h.t) or 0
+  return tonumber(h.n) or 0, normalizeTime(h.t)
 end
 
 local function bumpLaunch(id)
   if not id or id == "" then return end
   local h = launches[id]
   local n = type(h) == "table" and (tonumber(h.n) or 0) or 0
-  launches[id] = { n = n + 1, t = time.now() }
+  launches[id] = { n = n + 1, t = math.floor(time.now() * 1000 + 0.5) }
   local keys = {}
   for k in pairs(launches) do keys[#keys + 1] = k end
   if #keys > 80 then
@@ -162,6 +173,17 @@ local function iconFor(a)
   return path
 end
 
+local function currentPlayer()
+  local list = media.players or {}
+  for _, p in ipairs(list) do
+    if p.status == "Playing" then return p end
+  end
+  for _, p in ipairs(list) do
+    if p.status ~= "Stopped" then return p end
+  end
+  return list[1]
+end
+
 local function trackLine(p)
   if not p then return "" end
   local artist = tostring(p.artist or "")
@@ -250,7 +272,7 @@ local function buildRows(raw)
   end
 
   if mode == "music" then
-    local player = (media.players or {})[1]
+    local player = currentPlayer()
     if player then
       local line = trackLine(player)
       local playing = player.status == "Playing"
@@ -332,7 +354,7 @@ local function runAction(id)
 end
 
 local function runMusic(row)
-  local p = (media.players or {})[1]
+  local p = currentPlayer()
   if row.id == "toggle" then
     if p then media.play_pause(p.id) end
   elseif row.id == "next" then
@@ -413,6 +435,9 @@ local function commitCity()
   local cur = (Config.C.services and Config.C.services.weatherCity) or ""
   if v ~= cur then
     Config.set("services", "weatherCity", v)
+    pcall(function()
+      if type(Weather.refresh) == "function" then Weather.refresh() end
+    end)
   end
   L.editing = false
   L.draft = ""
@@ -458,7 +483,7 @@ local function restCard(innerW, restH)
     city = "Local"
   end
 
-  local player = (media.players or {})[1]
+  local player = currentPlayer()
   local wxW = math.min(220, math.max(80, math.floor(innerW * 0.42)))
   local clockW = math.max(80, innerW - wxW - 16)
 
@@ -625,18 +650,10 @@ overlay {
     latest.rows, latest.idx = rows, idx
 
     local pad = Theme.pad
-    local inputH = 34
+    local inputH = 32
     local cardW = math.min(560, math.max(260, monitor.width - 32))
-    local cardH
-    if showRest then
-      cardH = math.min(460, math.floor(monitor.height * 0.72))
-      cardH = math.max(240, math.min(cardH, monitor.height - 24))
-    else
-      local shown = math.max(1, math.min(n, 7))
-      cardH = pad * 2 + inputH + Theme.gap + shown * 40
-      local maxH = math.max(200, monitor.height - 24)
-      if cardH > maxH then cardH = maxH end
-    end
+    local cardH = math.floor(math.min(monitor.height * 0.72, (raw ~= "" or L.browse) and 520 or 460))
+    if cardH < 1 then cardH = 1 end
     local innerW = cardW - pad * 2
     local listH = math.max(40, cardH - pad * 2 - inputH - Theme.gap)
 
@@ -761,6 +778,7 @@ overlay {
       animate = Motion.panel,
       ease = Motion.enterEase,
       enter = { opacity = 0, y = Motion.panelY },
+      exit = { opacity = 0, y = Motion.panelY },
       on_click = function() end,
       query,
       body,
@@ -769,11 +787,8 @@ overlay {
       w_frac = 1,
       h_frac = 1,
       align = "center",
-      bg = Theme.alpha(c.bg, 0.55),
+      bg = "transparent",
       on_click = function() Ui.closeMenus() end,
-      animate = Motion.peek,
-      ease = Motion.enterEase,
-      enter = { opacity = 0 },
       card,
     }
   end,

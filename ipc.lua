@@ -57,6 +57,7 @@ on("toggleOverview", function() Ui.toggleOverview() end)
 on("confirmOverview", function()
   local ov = mod("overview")
   if ov and ov.confirm then ov.confirm() return "ok" end
+  Ui.confirmOverview()
   local comp = mod("compositor")
   if comp and comp.overviewWindows then
     for _, w in ipairs(comp.overviewWindows()) do
@@ -70,7 +71,7 @@ on("confirmOverview", function()
       end
     end
   end
-  Ui.closeMenus()
+  if not ov then Ui.closeMenus() end
   return "ok"
 end)
 on("toggleDnd", function() return Ui.toggleDnd() and "on" or "off" end)
@@ -80,7 +81,10 @@ on("reload", function() reload() return "ok" end)
 ---------------------------------------------------------------- settings
 
 on("openSettingsPage", function(id)
-  if id and #tostring(id) <= 64 then Ui.openSettingsPage(tostring(id)) end
+  if id then
+    local s = tostring(id)
+    if #s > 0 and #s <= 64 then Ui.openSettingsPage(s) end
+  end
 end)
 on("settingsPages", function() return enc(Ui.pageKeys) end)
 
@@ -153,7 +157,7 @@ on("pickWall", function(path)
   if p == "" then return "" end
   local wall = mod("wall")
   if wall then wall.setWallpaper(p) end
-  Ui.closeMenus()
+  Ui.wallsOpen = false
   return p
 end)
 
@@ -250,22 +254,71 @@ on("settingsCatalog", function()
   return enc(out)
 end)
 on("uiMode", function()
-  return enc { launcherOpen = Ui.launcher, settingsOpen = Ui.settings, clipboardOpen = Ui.clipboard,
-    sidebarOpen = Ui.sidebar, overviewOpen = Ui.overview, dnd = Ui.dnd, wallsOpen = Ui.wallsOpen,
-    popout = Ui.popout, screen = Ui.popoutMonitor, kind = Ui.popout ~= "" and Ui.popout or (Ui.launcher and "launcher" or (Ui.settings and "settings" or (Ui.clipboard and "clipboard" or (Ui.overview and "overview" or (Ui.sidebar and "sidebar" or ""))))) }
+  local kind = ""
+  if Ui.settings then kind = "settings"
+  elseif Ui.launcher then kind = "launcher"
+  elseif Ui.clipboard then kind = "clipboard"
+  elseif Ui.overview then kind = "overview"
+  elseif Ui.sidebar then kind = "sidebar"
+  elseif Ui.popout ~= "" then kind = Ui.popout end
+  return enc {
+    kind = kind,
+    launcherOpen = Ui.launcher == true, settingsOpen = Ui.settings == true,
+    clipboardOpen = Ui.clipboard == true, sidebarOpen = Ui.sidebar == true,
+    overviewOpen = Ui.overview == true, dnd = Ui.dnd == true,
+    wallsOpen = Ui.wallsOpen == true, wallFolder = Ui.wallFolder or "",
+    popout = Ui.popout or "", popoutKeep = Ui.popoutKeep or "",
+    screen = Ui.popoutMonitor or "",
+    overviewPick = Ui.overviewPick or "", overviewCount = tonumber(Ui.overviewCount) or 0,
+    launcherReady = Ui.launcherReady == true, clipboardReady = Ui.clipboardReady == true,
+    overviewReady = Ui.overviewReady == true, settingsReady = Ui.settingsReady == true,
+    sidebarReady = Ui.sidebarReady == true,
+    launcherCatchAway = Ui.launcherCatchAway == true,
+  }
 end)
 on("sidebarJson", function()
   local comp = mod("compositor")
-  return enc { open = Ui.sidebar, screen = Ui.sidebarMonitor, edge = Theme.barEdge(), width = 320,
-    focusedOutput = comp and comp.focusedOutput and comp.focusedOutput() or "" }
+  local barLeft = 0
+  pcall(function()
+    if Theme.barEdge() == "left" then barLeft = tonumber(Theme.barThickness()) or 0 end
+  end)
+  local w = 320
+  return enc {
+    open = Ui.sidebar == true, ready = Ui.sidebarReady == true,
+    x = barLeft, w = w, fromX = barLeft - w, edge = "left",
+    screen = Ui.sidebarMonitor, width = w,
+    focusedOutput = comp and comp.focusedOutput and comp.focusedOutput() or "",
+  }
 end)
 on("popJson", function()
-  return enc { popout = Ui.popout, keep = Ui.popout, screen = Ui.popoutMonitor, anchor = Ui.popoutAnchor }
+  return enc {
+    open = Ui.popout ~= "", name = Ui.popout or "",
+    popout = Ui.popout or "", keep = (Ui.popoutKeep and Ui.popoutKeep ~= "" and Ui.popoutKeep) or Ui.popout or "",
+    screen = Ui.popoutMonitor or "", anchor = Ui.popoutAnchor or "",
+  }
 end)
 on("launcherJson", function()
-  local out = { open = Ui.launcher, screen = Ui.launcherMonitor, apps = 0, sample = {} }
-  local ok, apps = pcall(function() return #apps.list end)
-  if ok and type(apps) == "number" then out.apps = apps end
+  local out = { open = Ui.launcher == true, screen = Ui.launcherMonitor or "", n = 0, unique = 0, count = 0, apps = 0, sample = {} }
+  local list = {}
+  local ok = pcall(function() list = apps.list or {} end)
+  if ok and type(list) == "table" then
+    local keys = {}
+    local sample = {}
+    local n = 0
+    for i, a in ipairs(list) do
+      if a then
+        local id = tostring(a.id or a.name or (i - 1))
+        local key = "app:" .. tostring(i - 1) .. ":" .. id
+        n = n + 1
+        keys[key] = true
+        if #sample < 12 then sample[#sample + 1] = tostring(a.name or id) end
+      end
+    end
+    local unique = 0
+    for _ in pairs(keys) do unique = unique + 1 end
+    out.n, out.unique, out.count, out.apps = n, unique, n, n
+    out.sample = sample
+  end
   return enc(out)
 end)
 on("workspaceJson", function()
@@ -276,9 +329,35 @@ on("workspaceJson", function()
       list[#list + 1] = { id = w.id, index = w.index, name = w.name, monitor = w.monitor, focused = w.focused, visible = w.visible, urgent = w.urgent, windows = w.windows }
     end
   end
-  return enc { kind = comp and comp.kind and comp.kind() or "", workspaces = list }
+  local out = { kind = comp and comp.kind and comp.kind() or "", workspaces = list }
+  pcall(function()
+    local ids, occupied, active = {}, {}, {}
+    local rows = comp and comp.deskList and comp.deskList() or {}
+    for _, r in ipairs(rows) do
+      local id = tonumber(r.index) or tonumber(r.id)
+      if id then
+        ids[#ids + 1] = id
+        if r.occupied then occupied[#occupied + 1] = id end
+        if r.active then active[#active + 1] = id end
+      end
+    end
+    local focused = comp and comp.focusedWorkspaceId and comp.focusedWorkspaceId() or 0
+    local onOutput = {}
+    if comp and comp.activeWorkspaceOn then
+      for _, m in ipairs(monitors.list or {}) do
+        if m and m.name then onOutput[tostring(m.name)] = tonumber(comp.activeWorkspaceOn(m.name)) or 0 end
+      end
+    end
+    out.focused, out.ids, out.occupied, out.active, out.onOutput = focused, ids, occupied, active, onOutput
+  end)
+  return enc(out)
 end)
 on("pollJson", function()
-  return enc { host = true, weather = Ui.launcher, mixer = Ui.popout == "audio" or (Ui.settings and Ui.settingsPage == "sound"),
-    backlightMs = 0, idleInhibited = false }
+  return enc {
+    host = true,
+    vpn = Ui.sidebar == true or Ui.popout == "network" or (Ui.settings == true and Ui.settingsPage == "network"),
+    weather = Ui.launcher == true,
+    mixer = Ui.popout == "audio" or (Ui.settings == true and Ui.settingsPage == "sound"),
+    backlightMs = 0, idleInhibited = false,
+  }
 end)

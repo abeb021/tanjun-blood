@@ -40,11 +40,15 @@ end
 function M.refresh()
   local ap = Config.C.appearance or {}
   local k = norm(ap.motion)
-  local raw = math.floor(tonumber(ap.motionSpeed) or 0)
+  local rawNum = tonumber(ap.motionSpeed)
+  if rawNum and (rawNum ~= rawNum or rawNum == math.huge or rawNum == -math.huge) then rawNum = nil end
+  local raw = rawNum and math.floor(rawNum + 0.5) or 0
   local pct = raw <= 0 and 100 or math.max(50, math.min(200, raw))
   local pack = packOf(k)
   local function time(ms)
-    local base = math.max(1, math.floor(tonumber(ms) or 1 + 0.5))
+    local n = tonumber(ms)
+    if not n or n ~= n or n == math.huge or n == -math.huge then n = 1 end
+    local base = math.max(1, math.floor(n + 0.5))
     if pct == 100 then return base end
     return math.max(1, math.floor(base * 100 / pct + 0.5))
   end
@@ -62,8 +66,9 @@ function M.setMotion(id)
 end
 
 function M.setSpeed(pct)
-  local n = math.floor(tonumber(pct) or 0 + 0.5)
-  if n ~= n then return end
+  local raw = tonumber(pct)
+  if not raw or raw ~= raw or raw == math.huge or raw == -math.huge then return end
+  local n = math.floor(raw + 0.5)
   Config.set("appearance", "motionSpeed", math.max(50, math.min(200, n)))
 end
 

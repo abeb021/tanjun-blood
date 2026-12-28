@@ -27,6 +27,35 @@ local function fmt_gib(bytes)
   return string.format("%.1fG", g)
 end
 
+-- The bar's distro mark, keyed by /etc/os-release like Tanjun's Host service.
+local OS_GLYPHS = {
+  nixos = "",
+  arch = "", archarm = "", archlinux = "", cachyos = "", arcolinux = "", archcraft = "",
+  archlabs = "", manjaro = "", ["manjaro-arm"] = "", endeavouros = "", artix = "", garuda = "",
+  debian = "", devuan = "", ubuntu = "", kubuntu = "", xubuntu = "", lubuntu = "",
+  linuxmint = "", pop = "", kali = "", raspbian = "", zorin = "", mx = "",
+  elementary = "", deepin = "", trisquel = "", parabola = "",
+  fedora = "", nobara = "", rhel = "", centos = "", rocky = "", almalinux = "", ol = "",
+  ["opensuse-tumbleweed"] = "", ["opensuse-leap"] = "", opensuse = "", sles = "", sled = "",
+  gentoo = "", alpine = "", void = "", solus = "", slackware = "", mageia = "",
+  openbsd = "", freebsd = "", guix = "", qubes = "", tails = "", postmarketos = "",
+  vanilla = "", hyperbola = "",
+}
+
+local function os_icon()
+  if type(__read) ~= "function" then return "" end
+  local text = __read("/etc/os-release") or ""
+  local id, like = "", ""
+  for line in text:gmatch("[^\r\n]+") do
+    local k, v = line:match("^%s*([%w_]+)%s*=%s*(.-)%s*$")
+    if k == "ID" then id = (v or ""):gsub('^"', ""):gsub('"$', ""):lower()
+    elseif k == "ID_LIKE" then like = (v or ""):gsub('^"', ""):gsub('"$', ""):lower() end
+  end
+  if OS_GLYPHS[id] then return OS_GLYPHS[id] end
+  for word in like:gmatch("%S+") do if OS_GLYPHS[word] then return OS_GLYPHS[word] end end
+  return ""
+end
+
 local BATTERY_IDLE = {
   [0] = "󰂎", "󰁺", "󰁻", "󰁼", "󰁽", "󰁾", "󰁿", "󰂀", "󰂁", "󰂂", "󰁹",
 }
@@ -103,6 +132,7 @@ watch(function() return Ui.hoverCard end, function() arm_hover_away() end)
 watch(function() return Ui.hoverButton end, function() arm_hover_away() end)
 
 local function hover_enter(name, monitorName)
+  if type(monitorName) == "table" then monitorName = monitorName.name end
   if not Theme.hoverMenus() or Ui.barDragging then return end
   hoverMonitor = monitorName or hoverMonitor
   hoverLinger = stop_timer(hoverLinger)
@@ -140,6 +170,31 @@ local function hover_leave(name)
   end)
 end
 
+-- Dragging the bar to another edge: a ghost follows the pointer and a band
+-- marks where it will land, like Tanjun's BarDragPreview.
+local Drag = state { monitor = "" }
+local dragStartX, dragStartY, dragStartEdge = 0, 0, ""
+
+local function pick_edge(x, y, monitor, edge)
+  local mw = tonumber(monitor and monitor.width) or 1920
+  local mh = tonumber(monitor and monitor.height) or 1080
+  local vertical = edge == "left" or edge == "right"
+  local along = vertical and y or x
+  local span = vertical and mh or mw
+  local thick = Theme.barThickness()
+  if along < span / 3 then return vertical and "top" or "left" end
+  if along > span * 2 / 3 then return vertical and "bottom" or "right" end
+  local off
+  if vertical then
+    off = edge == "left" and x > thick or (mw - x) > thick
+  else
+    off = edge == "top" and y > thick or (mh - y) > thick
+  end
+  if not off then return edge end
+  if vertical then return edge == "left" and "right" or "left" end
+  return edge == "top" and "bottom" or "top"
+end
+
 local function bar_button(o, c, vertical, bar_h)
   local active = o.active == true
   local h = o.h
@@ -150,17 +205,16 @@ local function bar_button(o, c, vertical, bar_h)
   for _, ch in ipairs(o.content or {}) do
     if ch then content[#content + 1] = ch end
   end
-  local node = row {
+  local clickable = row {
+    w = o.w, h = h, pad_x = o.pad_x or (vertical and 0 or 5), pad_y = o.pad_y, gap = o.gap or 2,
+    min_w = (not vertical and o.w == nil) and 28 or nil,
+    align = "center", justify = "center",
+  }
+  local node = stack {
     key = o.key,
     w = o.w,
     h = h,
-    pad_x = o.pad_x or 6,
-    pad_y = o.pad_y,
-    gap = o.gap or 2,
     radius = Theme.radius,
-    align = "center",
-    justify = "center",
-    valign = o.valign,
     bg = (active and not o.mark) and Theme.hotSoft() or nil,
     hover_bg = Theme.hotSoft(),
     press_bg = Theme.hot(),
@@ -176,20 +230,27 @@ local function bar_button(o, c, vertical, bar_h)
       else hover_leave(o.hover_name) end
     end or nil,
   }
+  clickable[#clickable + 1] = content
+  node[#node + 1] = clickable
   if active and not o.mark then
     if Theme.pip() then
-      node[#node + 1] = row {
-        w = 2,
-        h = math.max(12, (h or 24) - 8),
-        bg = c.accent,
-        radius = 1,
+      -- Chrome: a 2px pip on the inner edge, taking no layout space.
+      node[#node + 1] = col {
+        x = 0, y = 4, w = 2, h = math.max(12, (h or 24) - 8),
+        bg = c.accent, radius = 1,
       }
     else
-      node.border = c.accent
-      node.border_width = 1
+      -- Minimal: a hairline along the bar's inner edge, inset 5px.
+      local rule_w, rule_frac = nil, nil
+      if o.w then rule_w = math.max(1, o.w - 10) else rule_frac = 0.82 end
+      node[#node + 1] = col {
+        key = "active-rule",
+        x = 5, valign = "end", h = 1,
+        w = rule_w, w_frac = rule_frac,
+        bg = c.accent, radius = 1,
+      }
     end
   end
-  node[#node + 1] = content
   return node
 end
 
@@ -288,8 +349,8 @@ local function workspaces_node(monitor, c, vertical, bar_h)
       key = "ws-" .. tostring(id),
       monitor = monitor,
       active = d.active,
-      w = vertical and nil or 22,
-      h = vertical and 24 or nil,
+      w = vertical and Theme.barThickness() or 22,
+      h = vertical and 28 or nil,
       pad_x = 2,
       gap = 0,
       content_gap = 2,
@@ -304,6 +365,7 @@ local function workspaces_node(monitor, c, vertical, bar_h)
   local ctor = vertical and col or row
   local box = ctor {
     key = "workspaces",
+    w = vertical and Theme.barThickness() or nil,
     gap = 2,
     align = vertical and "stretch" or "center",
     justify = "center",
@@ -348,7 +410,7 @@ local function bar_view(monitor)
   local glass = Theme.glass()
   local bg = glass and Theme.glassSurface() or c.bg
   local rule = Theme.barRule() > 0 and 1 or 0
-  local bar_h = vertical and 28 or math.max(20, thickness - rule)
+  local bar_h = vertical and 28 or thickness
   local vpnName = ""
   if Popouts and Popouts.vpn then vpnName = tostring(Popouts.vpn.name or "") end
 
@@ -364,20 +426,26 @@ local function bar_view(monitor)
   end
   local function make_button(o)
     o.monitor = o.monitor or monitor
+    if vertical and o.w == nil then o.w = thickness end
     return bar_button(o, c, vertical, bar_h)
   end
 
+  local logo_glyph = os_icon()
+  local logo_content = {}
+  if logo_glyph ~= "" then
+    logo_content[1] = text { key = "seal", logo_glyph, font = Theme.fontIcons(), size = Theme.typeSeal(), color = c.accent, text_align = "center" }
+  else
+    logo_content[1] = text { key = "seal", Theme.tan, font = Theme.fontSeal(), size = Theme.typeSeal(), color = c.accent, text_align = "center" }
+  end
   local logo = make_button {
     key = "logo",
     mark = true,
-    w = vertical and nil or 32,
+    w = vertical and Theme.barThickness() or 32,
     h = vertical and 28 or nil,
     pad_x = 0,
     active = Ui.sidebar and (Ui.sidebarMonitor == monitor.name or Ui.sidebarMonitor == ""),
     on_click = function() Ui.toggleSidebar(monitor.name) end,
-    content = {
-      text { key = "seal", Theme.tan, font = Theme.fontSeal(), size = Theme.typeSeal(), color = c.accent, text_align = "center" },
-    },
+    content = logo_content,
   }
 
   local workspaces = workspaces_node(monitor, c, vertical, bar_h)
@@ -391,8 +459,8 @@ local function bar_view(monitor)
       tray_buttons[#tray_buttons + 1] = make_button {
         key = id,
         active = open_tray,
-        w = vertical and nil or 24,
-        h = vertical and 26 or nil,
+        w = vertical and Theme.barThickness() or 24,
+        h = vertical and 28 or nil,
         pad_x = 0,
         on_click = function()
           if item.only_menu and item.menu then
@@ -428,7 +496,7 @@ local function bar_view(monitor)
     hover_name = "clock",
     valign = vertical and "center" or nil,
     h = vertical and thickness or nil,
-    pad_x = vertical and 0 or 10,
+    pad_x = vertical and 0 or 5,
     content_gap = 2,
     on_click = function() toggle_popup("clock") end,
     on_right_click = function() Clock.cycle(1) end,
@@ -449,7 +517,7 @@ local function bar_view(monitor)
 
   local layout_btn = make_button {
     key = "layout",
-    pad_x = vertical and 0 or 7,
+    pad_x = vertical and 0 or 5,
     on_click = function() Compositor.cycleLayout() end,
     on_right_click = function() Compositor.cycleLayout() end,
     on_wheel = function() Compositor.cycleLayout() end,
@@ -485,7 +553,7 @@ local function bar_view(monitor)
     active = is_open("stats"),
     hover_name = "stats",
     auto_h = vertical,
-    pad_x = vertical and 0 or 7,
+    pad_x = vertical and 0 or 5,
     pad_y = vertical and 3 or nil,
     content_gap = 4,
     on_click = function() toggle_popup("stats") end,
@@ -499,7 +567,7 @@ local function bar_view(monitor)
     key = "audio",
     active = is_open("audio"),
     hover_name = "audio",
-    pad_x = vertical and 0 or 7,
+    pad_x = vertical and 0 or 5,
     on_click = function() toggle_popup("audio") end,
     on_right_click = function() audio.set_muted(not audio.muted) end,
     on_middle_click = function()
@@ -524,7 +592,7 @@ local function bar_view(monitor)
     key = "network",
     active = is_open("network"),
     hover_name = "network",
-    pad_x = vertical and 0 or 7,
+    pad_x = vertical and 0 or 5,
     on_click = function() toggle_popup("network") end,
     on_right_click = function() network.set_enabled(not network.enabled) end,
     content = {
@@ -542,7 +610,7 @@ local function bar_view(monitor)
     key = "notify",
     active = is_open("notify"),
     hover_name = "notify",
-    pad_x = vertical and 0 or 7,
+    pad_x = vertical and 0 or 5,
     on_click = function() toggle_popup("notify") end,
     on_right_click = function() Ui.toggleDnd() end,
     on_middle_click = function() clear_notifications() end,
@@ -566,7 +634,7 @@ local function bar_view(monitor)
       key = "battery",
       active = is_open("battery"),
       hover_name = "battery",
-      pad_x = vertical and 0 or 7,
+      pad_x = vertical and 0 or 5,
       on_click = function() toggle_popup("battery") end,
       on_wheel = function(steps)
         if brightness.available then
@@ -578,33 +646,96 @@ local function bar_view(monitor)
     }
   end
 
+  local mw = tonumber(monitor and monitor.width) or 1920
+  local mh = tonumber(monitor and monitor.height) or 1080
+  local function wrap(root)
+    local drag = stack {
+      key = "bar-drag-area",
+      w = mw, h = mh,
+      on_drag = function(fx, fy, stage)
+        local gx = clamp(fx, 0, 1) * mw
+        local gy = clamp(fy, 0, 1) * mh
+        if stage == "start" then
+          Ui.closeMenus()
+          Drag.monitor = monitor.name
+          dragStartX, dragStartY = gx, gy
+          dragStartEdge = Theme.barEdge()
+          Ui.barDragging = true
+          Ui.barDragEdge = dragStartEdge
+          Ui.barDragX, Ui.barDragY = gx, gy
+        elseif stage == "move" then
+          if not Ui.barDragging then return end
+          Ui.barDragX, Ui.barDragY = gx, gy
+          local moved = math.max(math.abs(gx - dragStartX), math.abs(gy - dragStartY))
+          if moved >= 24 then Ui.barDragEdge = pick_edge(gx, gy, monitor, dragStartEdge) end
+        elseif stage == "end" then
+          if not Ui.barDragging then return end
+          local chosen = Ui.barDragEdge
+          if chosen == nil or chosen == "" then chosen = dragStartEdge end
+          Ui.barDragging = false
+          Drag.monitor = ""
+          Ui.barDragEdge = ""
+          if chosen ~= "" and chosen ~= Theme.barEdge() then
+            Theme.setBarEdge(chosen)
+          end
+        end
+      end,
+    }
+    if vertical then
+      drag.align_self = edge == "right" and "end" or "start"
+      drag.valign = "start"
+    else
+      drag.align_self = "start"
+      drag.valign = edge == "bottom" and "end" or "start"
+    end
+    root.w_frac, root.h_frac = 1, 1
+    root.opacity = Ui.barDragging and 0.25 or 1
+    root.animate = Motion.fast
+    root.ease = Motion.easeOut
+    return stack {
+      key = "bar-shell",
+      w_frac = 1, h_frac = 1, align = "stretch", justify = "start",
+      drag,
+      root,
+    }
+  end
+
   if vertical then
-    local root = row { key = "bar-root", bg = bg, blur = glass, align = "stretch" }
-    local line = rule > 0 and col { key = "bar-rule", w = rule, bg = Theme.barLine() } or nil
-    if edge == "right" and line then root[#root + 1] = line end
-    local top = col { key = "bar-top", valign = "start", align = "stretch", pad_x = 3, pad_y = 4, gap = 2 }
+    local root = stack { key = "bar-root", w_frac = 1, h_frac = 1, bg = bg, blur = glass, align = "stretch", valign = "stretch" }
+    if rule > 0 then
+      root[#root + 1] = col {
+        key = "bar-rule", w = rule, h_frac = 1,
+        align_self = edge == "right" and "start" or "end",
+        bg = Theme.barLine(),
+      }
+    end
+    local top = col { key = "bar-top", valign = "start", align = "stretch", gap = 2 }
     top[#top + 1] = logo
     top[#top + 1] = workspaces
     for _, b in ipairs(tray_buttons) do top[#top + 1] = b end
-    local bottom = col { key = "bar-bottom", valign = "end", align = "stretch", pad_x = 3, pad_y = 4, gap = 2 }
+    local bottom = col { key = "bar-bottom", valign = "end", align = "stretch", gap = 2 }
     bottom[#bottom + 1] = layout_btn
     bottom[#bottom + 1] = stats_btn
     bottom[#bottom + 1] = audio_btn
     bottom[#bottom + 1] = net_btn
     bottom[#bottom + 1] = notify_btn
     if battery_btn then bottom[#bottom + 1] = battery_btn end
-    local content = stack { key = "bar-content", grow = 1, align = "stretch" }
+    local content = stack { key = "bar-content", w_frac = 1, h_frac = 1, align = "stretch", valign = "stretch" }
     content[#content + 1] = top
     content[#content + 1] = clock_btn
     content[#content + 1] = bottom
     root[#root + 1] = content
-    if edge == "left" and line then root[#root + 1] = line end
-    return root
+    return wrap(root)
   end
 
-  local root = col { key = "bar-root", bg = bg, blur = glass, align = "stretch" }
-  local line = rule > 0 and row { key = "bar-rule", h = rule, bg = Theme.barLine() } or nil
-  if edge == "bottom" and line then root[#root + 1] = line end
+  local root = stack { key = "bar-root", w_frac = 1, h_frac = 1, bg = bg, blur = glass, align = "stretch", valign = "stretch" }
+  if rule > 0 then
+    root[#root + 1] = row {
+      key = "bar-rule", h = rule, w_frac = 1,
+      valign = edge == "bottom" and "start" or "end",
+      bg = Theme.barLine(),
+    }
+  end
   local left = row { key = "bar-left", gap = 2, align = "center", shrink = 1 }
   left[#left + 1] = logo
   left[#left + 1] = workspaces
@@ -618,31 +749,30 @@ local function bar_view(monitor)
   if battery_btn then right[#right + 1] = battery_btn end
   root[#root + 1] = bar_layout {
     key = "bar-layout",
-    grow = 1,
-    pad_x = 4,
+    w_frac = 1, h_frac = 1,
+    pad_x = 0,
     left = left,
     center = clock_btn,
     right = right,
   }
-  if edge ~= "bottom" and line then root[#root + 1] = line end
-  return root
+  return wrap(root)
+end
+
+local bar_ready = state { on = true }
+
+local function bar_anchor_for(edge)
+  if edge == "top" then return { "top", "left", "right" } end
+  if edge == "bottom" then return { "bottom", "left", "right" } end
+  if edge == "left" then return { "left", "top", "bottom" } end
+  return { "right", "top", "bottom" }
 end
 
 local bar_edge = Theme.barEdge()
 local bar_vertical = Theme.barVertical()
 local bar_thickness = Theme.barThickness()
-local bar_anchor
-if bar_edge == "top" then
-  bar_anchor = { "top", "left", "right" }
-elseif bar_edge == "bottom" then
-  bar_anchor = { "bottom", "left", "right" }
-elseif bar_edge == "left" then
-  bar_anchor = { "left", "top", "bottom" }
-else
-  bar_anchor = { "right", "top", "bottom" }
-end
+local bar_anchor = bar_anchor_for(bar_edge)
 
-window {
+local bar_window = window {
   name = "bar",
   each = "monitor",
   anchor = bar_anchor,
@@ -651,9 +781,76 @@ window {
   reserve = true,
   namespace = "tanjun-bar",
   layer = "top",
+  visible = function() return bar_ready.on end,
   view = bar_view,
 }
 
 Popouts = require("popouts")
+
+-- The bar's anchor and thickness are part of its layer surface, so applying a
+-- new edge means reopening it with the new spec instead of only redrawing the
+-- view. State of other overlays is kept.
+watch(function() return Theme.barEdge() end, function(edge)
+  bar_window.anchor = bar_anchor_for(edge)
+  local vertical = edge == "left" or edge == "right"
+  local thick = Theme.barThickness()
+  bar_window.width = vertical and thick or nil
+  bar_window.height = (not vertical) and thick or nil
+  bar_ready.on = false
+  timer(30, function() bar_ready.on = true end)
+end)
+
+overlay {
+  name = "bar-drag",
+  each = "monitor",
+  visible = function(monitor) return Ui.barDragging and Drag.monitor == monitor.name end,
+  anchor = { "top", "left", "right", "bottom" },
+  layer = "overlay",
+  click_through = true,
+  reserve = -1,
+  namespace = "tanjun-bar-drag",
+  view = function(monitor)
+    local c = Theme.colors()
+    local edge = (Ui.barDragEdge ~= "" and Ui.barDragEdge) or Theme.barEdge()
+    local vertical = edge == "left" or edge == "right"
+    local thick = Theme.barThickness()
+    local mw = tonumber(monitor and monitor.width) or 1920
+    local mh = tonumber(monitor and monitor.height) or 1080
+    local gw = vertical and thick or math.min(260, mw * 0.45)
+    local gh = vertical and math.min(260, mh * 0.45) or thick
+    local gx = clamp(Ui.barDragX, gw / 2 + 14, mw - gw / 2 - 14)
+    local gy = clamp(Ui.barDragY, gh / 2 + 14, mh - gh / 2 - 14)
+    local root = stack { key = "bar-drag-view", w_frac = 1, h_frac = 1, align = "start", valign = "start" }
+    root[#root + 1] = row {
+      key = "bar-drag-band",
+      x = edge == "right" and (mw - thick) or 0,
+      y = edge == "bottom" and (mh - thick) or 0,
+      w = vertical and thick or mw,
+      h = vertical and mh or thick,
+      bg = Theme.wash(c.accent, 0.10),
+    }
+    root[#root + 1] = row {
+      key = "bar-drag-line",
+      x = edge == "right" and (mw - 2) or 0,
+      y = edge == "bottom" and (mh - 2) or 0,
+      w = vertical and 2 or mw,
+      h = vertical and mh or 2,
+      bg = c.accent,
+    }
+    root[#root + 1] = stack {
+      key = "bar-drag-ghost",
+      x = gx - gw / 2,
+      y = gy - gh / 2,
+      w = gw, h = gh,
+      bg = c.bg,
+      border = c.accent,
+      border_width = 1,
+      radius = Theme.radius,
+      align = "center", justify = "center",
+      text { Theme.tan or "•", font = Theme.fontSeal(), size = 18, color = c.accent, text_align = "center" },
+    }
+    return root
+  end,
+}
 
 return { view = bar_view, unread = unread, hover_enter = hover_enter, hover_leave = hover_leave }

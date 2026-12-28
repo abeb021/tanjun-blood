@@ -426,25 +426,41 @@ end
 local function pickBtn(label, active, onClick, opts)
   opts = opts or {}
   local t = palette()
-  local n = {
-    text = label,
-    h = opts.h or 34,
-    pad_x = 8,
+  local h = opts.h or 42
+  local node = stack {
+    key = opts.key,
+    w = opts.w, grow = opts.grow or 0, h = h,
     radius = Theme.radius,
-    bg = active and Theme.hot() or t.surface,
-    hover_bg = active and Theme.hot() or Theme.hotSoft(),
-    border = active and t.accent or (Theme.chrome() and fade(t.accent, 0.25) or t.line),
-    color = active and t.accent or t.fg,
-    size = opts.size or 10,
-    weight = active and 700 or 600,
-    tracking = 1,
-    font = Theme.fontUi(),
+    bg = active and Theme.hotSoft() or nil,
+    hover_bg = Theme.hotSoft(),
+    border = (Theme.chrome() or true) and nil or nil,
+    animate = Motion.fast,
+    ease = Motion.easeOut,
+    cursor = "pointer",
     on_click = onClick,
   }
-  if opts.w then n.w = opts.w end
-  if opts.grow then n.grow = opts.grow end
-  if opts.key then n.key = opts.key end
-  return button(n)
+  if Theme.chipBorder() > 0 then
+    node.border = active and t.accent or t.line
+    node.hover_border = t.accent
+    node.border_width = Theme.chipBorder()
+  end
+  node[#node + 1] = row {
+    w = opts.w, h = h, pad_x = 8, align = "center", justify = "center",
+    text {
+      label, size = opts.size or 10, weight = active and 600 or 500,
+      tracking = Theme.chipTracking(), color = active and t.accent or t.fg, font = Theme.fontUi(),
+      text_align = "center",
+    },
+  }
+  if not Theme.pip() and active then
+    local rule_w, rule_frac = nil, nil
+    if opts.w then rule_w = math.max(1, opts.w - 16) else rule_frac = 0.78 end
+    node[#node + 1] = col {
+      key = "pick-rule", x = 8, valign = "end", h = 1, w = rule_w, w_frac = rule_frac,
+      bg = t.accent, radius = 1,
+    }
+  end
+  return node
 end
 
 local function tinyBtn(label, onClick, opts)
@@ -528,6 +544,32 @@ local function statCard(label, value, sub)
   return col(n)
 end
 
+local function osPrettyName()
+  if type(__read) ~= "function" then return "" end
+  local text = __read("/etc/os-release") or ""
+  for line in text:gmatch("[^\r\n]+") do
+    local k, v = line:match("^%s*([%w_]+)%s*=%s*(.-)%s*$")
+    if k == "PRETTY_NAME" then return (v or ""):gsub('^"', ""):gsub('"$', "") end
+  end
+  return ""
+end
+
+local cpuModelCache = nil
+local function cpuModelName()
+  if cpuModelCache ~= nil then return cpuModelCache end
+  cpuModelCache = ""
+  if type(__read) ~= "function" then return cpuModelCache end
+  local text = __read("/proc/cpuinfo") or ""
+  for line in text:gmatch("[^\r\n]+") do
+    local k, v = line:match("^%s*([^:]+):%s*(.-)%s*$")
+    if k and k:match("^model name$") then
+      cpuModelCache = v
+      break
+    end
+  end
+  return cpuModelCache
+end
+
 local function pageSystem()
   local t = palette()
   local out = { gap = 16 }
@@ -548,6 +590,8 @@ local function pageSystem()
   left[#left + 1] = text { host, size = Theme.typeTitle(), weight = 700, color = t.fg }
   local subBits = {}
   if user ~= "" then subBits[#subBits + 1] = user end
+  local osName = osPrettyName()
+  if osName ~= "" then subBits[#subBits + 1] = osName end
   subBits[#subBits + 1] = kernel ~= "" and ("Kernel " .. kernel) or "Kernel unknown"
   left[#left + 1] = text { table.concat(subBits, "  ·  "), size = 11, color = t.sub, lines = 2 }
   heroKids[#heroKids + 1] = col(left)
@@ -585,6 +629,8 @@ local function pageSystem()
   end
 
   local cpuSub = {}
+  local cpuModel = cpuModelName()
+  if cpuModel ~= "" then cpuSub[#cpuSub + 1] = cpuModel end
   if #cores > 0 then cpuSub[#cpuSub + 1] = tostring(#cores) .. " cores" end
   if type(sensors.cpu) == "number" then cpuSub[#cpuSub + 1] = string.format("%d°C", math.floor(sensors.cpu + 0.5)) end
   if #cpuSub == 0 then cpuSub[1] = "live load" end
@@ -1677,11 +1723,255 @@ end
 
 ---------------------------------------------------------------- style
 
+local Demo = state { on = true, value = 1, runs = 0 }
+local demoAnim, demoReplayTimer
+
+local function stopDemoAnim()
+  if demoAnim then
+    pcall(function() demoAnim:stop() end)
+    demoAnim = nil
+  end
+end
+
+local function cancelDemoReplay()
+  if demoReplayTimer then
+    demoReplayTimer:stop()
+    demoReplayTimer = nil
+  end
+end
+
+local function startDemoSpring()
+  stopDemoAnim()
+  local dur = math.max(1, math.floor((tonumber(Motion.slow) or 380) * 1.6 + 0.5))
+  if dur <= 1 or Motion.kind == "instant" then
+    Demo.value = 1
+    return
+  end
+  Demo.value = 0
+  demoAnim = animate {
+    from = 0, to = 1, ms = dur, ease = "linear",
+    step = function(k)
+      local v = 1 - math.exp(-7 * k) * (math.cos(5.62 * k) + 1.2456 * math.sin(5.62 * k))
+      Demo.value = v
+    end,
+    done = function()
+      demoAnim = nil
+      Demo.value = 1
+    end,
+  }
+end
+
+local function replayDemo()
+  stopDemoAnim()
+  cancelDemoReplay()
+  Demo.runs = Demo.runs + 1
+  Demo.on = false
+  Demo.value = 0
+  demoReplayTimer = timer(16, function()
+    demoReplayTimer = nil
+    Demo.on = true
+    startDemoSpring()
+  end)
+end
+
+local function scheduleReplay(delay)
+  cancelDemoReplay()
+  demoReplayTimer = timer(delay or 16, function()
+    demoReplayTimer = nil
+    replayDemo()
+  end)
+end
+
+watch(function() return Ui.settings == true and Ui.settingsPage == "style" end, function(on)
+  if on then
+    scheduleReplay(80)
+  else
+    cancelDemoReplay()
+    stopDemoAnim()
+    Demo.on, Demo.value = true, 1
+  end
+end)
+
+watch(function() return tostring(Motion.kind) .. ":" .. tostring(Motion.speedPct) end, function()
+  if Ui.settings == true and Ui.settingsPage == "style" then scheduleReplay(30) end
+end)
+
+local function stylePreview(t, panel, r)
+  local tBg, tSurface, tFg, tFgSub, tAccent, tLine = t.bg, t.surface, t.fg, t.sub, t.accent, t.line
+  local tChip = panel and fade(tAccent, 0.10) or t.raised
+  local tHot = panel and fade(tAccent, 0.10) or t.raised
+  local tBorder = panel and tAccent or tLine
+  local chipBorder = panel and 1 or 0
+  local thumb = panel and 12 or 8
+  local trackH = panel and 6 or 4
+  local frame = stack {
+    w = 232, h = 112, bg = tBg, border = tBorder, border_width = 1, radius = Theme.radius,
+    align = "start", valign = "start",
+  }
+  -- mini bar strip
+  local strip = stack {
+    x = 1, y = 0, w = 230, h = 16, bg = tBg, align = "start", valign = "start",
+  }
+  if panel then
+    strip[#strip + 1] = row { x = 0, y = 15, w = 230, h = 1, bg = tAccent }
+  end
+  local desk = stack {
+    x = 4, y = 0, w = 16, h = 16, align = "start", valign = "start",
+  }
+  if panel then
+    desk[#desk + 1] = col { x = 0, y = 3, w = 2, h = 10, bg = tAccent, radius = 1 }
+  else
+    desk[#desk + 1] = row { x = 2, y = 15, w = 12, h = 1, bg = tAccent }
+  end
+  desk[#desk + 1] = row { x = 4, y = 7, w = 8, h = 2, bg = tFg }
+  strip[#strip + 1] = desk
+  strip[#strip + 1] = row { x = 105, y = 7, w = 22, h = 2, bg = tFgSub }
+  frame[#frame + 1] = strip
+  -- rail chip
+  local rail = stack {
+    x = 8, y = 24, w = 214, h = 18, bg = tHot, radius = Theme.radius,
+    align = "start", valign = "start",
+  }
+  if panel then
+    rail[#rail + 1] = col { x = 0, y = 4, w = 2, h = 10, bg = tAccent, radius = 1 }
+  end
+  rail[#rail + 1] = row { x = 10, y = 8, w = 30, h = 2, bg = tAccent }
+  frame[#frame + 1] = rail
+  -- chip button
+  local chip = stack {
+    x = 8, y = 49, w = 46, h = 16, bg = tChip, radius = Theme.radius,
+    border = panel and tAccent or nil, border_width = chipBorder,
+    align = "start", valign = "start",
+  }
+  chip[#chip + 1] = row { x = 11, y = 7, w = 24, h = 2, bg = tAccent }
+  frame[#frame + 1] = chip
+  -- slider
+  local slider = stack {
+    x = 8, y = 72, w = 214, h = 10, align = "start", valign = "start",
+  }
+  local ty = math.floor((10 - trackH) / 2)
+  slider[#slider + 1] = col { x = 0, y = ty, w = 214, h = trackH, bg = tSurface, radius = 2 }
+  slider[#slider + 1] = col { x = 0, y = ty, w = 107, h = trackH, bg = tAccent, radius = 2 }
+  if panel then
+    slider[#slider + 1] = col {
+      x = -2, y = ty - 2, w = 111, h = trackH + 4, radius = 4,
+      border = fade(tAccent, 0.35), border_width = 2,
+    }
+  end
+  local thY = math.floor((10 - thumb) / 2)
+  slider[#slider + 1] = col {
+    x = 107 - thumb / 2, y = thY, w = thumb, h = thumb, bg = tAccent,
+    radius = panel and thumb / 2 or Theme.radius,
+    border = tBg, border_width = 1,
+  }
+  frame[#frame + 1] = slider
+  return frame
+end
+
+local function styleCard(st)
+  local t = palette()
+  local kind = tostring(st.key or st.kind or "")
+  local panel = kind == "chrome" or kind == "panel"
+  local active = Theme.style() == kind
+  local r = Theme.radius
+  local activeBg = active and fade(t.accent, 0.06) or nil
+  local card = row {
+    key = "style-" .. kind,
+    h = 152, pad_left = 16, pad_right = 14, gap = 16, align = "center",
+    radius = r,
+    bg = activeBg,
+    hover_bg = active and activeBg or t.raised,
+    border = active and t.accent or t.line,
+    hover_border = t.accent,
+    border_width = 1,
+    animate = Motion.fast, ease = Motion.easeOut,
+    cursor = "pointer",
+    on_click = function() Theme.setStyle(kind) end,
+  }
+  card[#card + 1] = stylePreview(t, panel, r)
+  local info = { gap = 6, grow = 1, align = "start" }
+  info[#info + 1] = text { tostring(st.label or kind), size = 14, weight = 500, color = active and t.accent or t.fg, font = Theme.fontUi() }
+  info[#info + 1] = text { tostring(st.blurb or ""), size = 11, color = t.sub, lines = 3, leading = 1.2, font = Theme.fontUi() }
+  if active then
+    info[#info + 1] = text { "SELECTED", size = Theme.typeCaption(), weight = 400, tracking = Theme.captionTracking(), color = Theme.caption(), font = Theme.fontUi() }
+  end
+  card[#card + 1] = col(info)
+  return card
+end
+
+local function motionDemo(t)
+  local r = Theme.radius
+  local bar = stack {
+    key = "motion-demo", h = 112, pad = 10, radius = r, bg = t.bg, border = t.line, border_width = 1,
+    cursor = "pointer", on_click = replayDemo, align = "stretch", valign = "stretch",
+  }
+  local stage = stack { key = "motion-stage", w_frac = 1, h_frac = 1, align = "start", valign = "start" }
+  local minibar = row { x = 0, y = 0, w_frac = 1, h = 14, bg = t.surface, align = "center" }
+  local tabs = { x = 8, gap = 5, align = "center" }
+  tabs[#tabs + 1] = row { w = 14, h = 3, radius = 1, bg = t.accent }
+  tabs[#tabs + 1] = row { w = 7, h = 3, radius = 1, bg = t.line }
+  tabs[#tabs + 1] = row { w = 7, h = 3, radius = 1, bg = t.line }
+  tabs[#tabs + 1] = row { w = 7, h = 3, radius = 1, bg = t.line }
+  minibar[#minibar + 1] = row(tabs)
+  stage[#stage + 1] = minibar
+
+  -- 1. a popout pulled out of the bar, with the same damped spring as BarPop.
+  local popH = math.max(0, math.floor(34 * (tonumber(Demo.value) or 0) + 0.5))
+  local slot = stack {
+    key = "demo-pop-slot", x = 0, y = 14, w = 96, h = popH, clip = true,
+    align = "start", valign = "start",
+  }
+  local pop = col {
+    key = "demo-pop", w = 96, h = 34, radius = r,
+    bg = fade(t.accent, 0.14), border = t.accent, border_width = 1,
+    align = "center", justify = "center", gap = 3,
+  }
+  pop[#pop + 1] = row { w = 54, h = 3, radius = 1, bg = fade(t.fg, 75 / 255) }
+  pop[#pop + 1] = row { w = 34, h = 3, radius = 1, bg = fade(t.fg, 40 / 255) }
+  slot[#slot + 1] = pop
+  stage[#stage + 1] = slot
+
+  -- 2. a panel arriving.
+  if Demo.on then
+    local panelCard = col {
+      key = "demo-panel", align_self = "end", x = -4, y = 20, w = 116, h = 54, radius = r, pad = 9, gap = 5,
+      bg = t.surface, border = t.line, border_width = 1,
+      animate = Motion.panel, ease = Motion.enterEase,
+      enter = { opacity = 0, y = 20 + (Motion.panelY or 18) },
+    }
+    panelCard[#panelCard + 1] = row { w = 84, h = 3, radius = 1, bg = fade(t.fg, 70 / 255) }
+    panelCard[#panelCard + 1] = row { w = 84, h = 3, radius = 1, bg = fade(t.fg, 35 / 255) }
+    panelCard[#panelCard + 1] = row { w = 48, h = 3, radius = 1, bg = fade(t.fg, 35 / 255) }
+    stage[#stage + 1] = panelCard
+  end
+
+  -- 3. a toast sliding in from the right.
+  if Demo.on then
+    local toast = row {
+      key = "demo-toast", align_self = "end", x = -4, y = 68, w = 74, h = 20, radius = r,
+      bg = fade(t.good, 0.16), border = t.good, border_width = 1,
+      animate = Motion.slow, ease = Motion.enterEase,
+      enter = { opacity = 0, x = -4 + (Motion.toastX or 32) },
+    }
+    stage[#stage + 1] = toast
+  end
+
+  stage[#stage + 1] = text {
+    string.format("pop %d · panel %d · toast %d ms · %d%%", tonumber(Motion.pop) or 0, tonumber(Motion.panel) or 0, tonumber(Motion.slow) or 0, tonumber(Motion.speedPct) or 100),
+    x = 4, y = 2, valign = "end", size = 10, color = t.sub, font = Theme.fontUi(),
+  }
+  stage[#stage + 1] = text {
+    Demo.on and "replay" or "…", align_self = "end", x = -4, y = 2, valign = "end", size = 10, color = t.accent, font = Theme.fontUi(),
+  }
+  bar[#bar + 1] = stage
+  return bar
+end
+
 local function pageStyle()
   local t = palette()
   local out = { gap = 16 }
 
-  out[#out + 1] = head("BAR EDGE", "Which screen edge holds the shell bar.")
+  out[#out + 1] = head("BAR", "Which screen edge holds the shell bar.")
   local edge = Theme.barEdge()
   local edgeGrid = { cols = 4, gap = 8 }
   for _, e in ipairs({ { "top", "TOP" }, { "bottom", "BOTTOM" }, { "left", "LEFT" }, { "right", "RIGHT" } }) do
@@ -1698,29 +1988,19 @@ local function pageStyle()
   out[#out + 1] = head("CHROME", "Whole shell chrome. Palettes stay on Color.")
   local styleList = { gap = 8 }
   for _, st in ipairs(Theme.styles or {}) do
-    local key = st.key
-    local active = Theme.style() == key
-    styleList[#styleList + 1] = button {
-      key = "style-" .. tostring(key), h = 58, pad = 12, gap = 10, align = "center", justify = "start",
-      radius = Theme.radius, cursor = "pointer",
-      bg = active and Theme.hot() or t.surface, hover_bg = active and Theme.hot() or Theme.hotSoft(),
-      border = active and t.accent or t.line, on_click = function() Theme.setStyle(key) end,
-      col {
-        gap = 3, grow = 1, justify = "center",
-        text { tostring(st.label or key), size = 11, weight = 700, tracking = 2, color = active and t.accent or t.fg, font = Theme.fontUi(), text_align = "start" },
-        text { tostring(st.blurb or ""), size = 11, color = t.sub, lines = 2, text_align = "start" },
-      },
-      active and text { "ACTIVE", size = 9, weight = 700, tracking = 1, color = t.accent, font = Theme.fontUi() } or nil,
-    }
+    styleList[#styleList + 1] = styleCard(st)
   end
   out[#out + 1] = col(styleList)
 
   out[#out + 1] = head("ANIMATION", "Pops drop from the bar. Panels, lock, and toasts travel.")
+  out[#out + 1] = motionDemo(t)
   local motionGrid = { cols = 4, gap = 8 }
   for _, m in ipairs(Motion.styles or {}) do
     local key = m.key
     local active = Motion.kind == key
-    motionGrid[#motionGrid + 1] = pickBtn(tostring(m.label or key), active, function() Motion.setMotion(key) end, { key = "motion-" .. tostring(key) })
+    motionGrid[#motionGrid + 1] = pickBtn(tostring(m.label or key), active, function()
+      Motion.setMotion(key)
+    end, { key = "motion-" .. tostring(key) })
   end
   out[#out + 1] = grid(motionGrid)
 
@@ -1757,7 +2037,7 @@ local function pageStyle()
     if m.key == Motion.kind then blurb = tostring(m.blurb or ""); break end
   end
   if blurb ~= "" then out[#out + 1] = note(blurb) end
-  out[#out + 1] = note("Presets scale travel and easing across the whole shell. Speed stretches every duration.")
+  out[#out + 1] = note("Click the strip to replay it with the current preset and speed.")
   return col(out)
 end
 
@@ -1842,37 +2122,61 @@ end
 
 ---------------------------------------------------------------- search
 
+local PAGE_HAY = {
+  system = "system host os kernel cpu gpu ram disk uptime",
+  sound = "sound volume mute output mic mixer apps",
+  network = "network wifi ssid vpn scan",
+  bluetooth = "bluetooth buds adapter scan pair",
+  screen = "screen monitor display scale gamma output edp brightness layout first second extend",
+  battery = "battery idle dim lock sleep hibernate rest power",
+  clock = "clock timezone 12 24 hour",
+  font = "font type typeface ui japanese icons size reset",
+  style = "style chrome panel tanjun minimal look shell rail animation motion speed bar edge position",
+  color = "color theme palette preset wallpaper",
+}
+
 local function catalog()
-  local t = palette()
   local out = {}
   for _, p in ipairs(Ui.pages or {}) do
-    out[#out + 1] = { title = tostring(p.label or p.key), sub = "PAGE", hint = tostring(p.about or ""), page = p.key }
+    out[#out + 1] = { title = tostring(p.label or p.key), sub = "PAGE", hint = tostring(p.about or ""), hay = PAGE_HAY[p.key] or tostring(p.label or p.key), page = p.key }
   end
-  out[#out + 1] = { title = "From wall", sub = "COLOR · WALL", hint = "Palette sampled from the wallpaper", themeKind = "wall", themeName = "wall" }
+  out[#out + 1] = { title = "UI FONT", sub = "FONT", hint = "Browse interface typefaces", hay = "ui font jetbrains mono typeface", page = "font", face = "ui" }
+  out[#out + 1] = { title = "JAPANESE FONT", sub = "FONT", hint = "Browse Japanese typefaces", hay = "japanese font noto sans cjk jp 単", page = "font", face = "jp" }
+  out[#out + 1] = { title = "ICON FONT", sub = "FONT", hint = "Browse icon typefaces", hay = "icons font nerd symbols", page = "font", face = "icons" }
+  out[#out + 1] = { title = "12 HOUR", sub = "CLOCK", hint = "Use a twelve-hour clock", hay = "12 hour am pm clock", page = "clock" }
+  out[#out + 1] = { title = "24 HOUR", sub = "CLOCK", hint = "Use a twenty-four-hour clock", hay = "24 hour clock", page = "clock" }
+  out[#out + 1] = { title = "SCALE", sub = "SCREEN", hint = "Fractional scaling for this output", hay = "scale 1.2 fractional scaling monitor", page = "screen" }
+  out[#out + 1] = { title = "NIGHT AT", sub = "SCREEN", hint = "When the screen turns warm", hay = "night at sunset 21:00 timer hyprsunset warm", page = "screen" }
+  out[#out + 1] = { title = "DAY AT", sub = "SCREEN", hint = "When the screen returns to normal", hay = "day at sunrise 5:30 identity timer hyprsunset", page = "screen" }
+  out[#out + 1] = { title = "DIM", sub = "POWER", hint = "Time before the screen dims", hay = "dim brightness idle 2 min rest", page = "battery" }
+  out[#out + 1] = { title = "LOCK", sub = "POWER", hint = "Time before the session locks", hay = "lock idle 5 min rest", page = "battery" }
+  out[#out + 1] = { title = "SCREEN OFF", sub = "POWER", hint = "Time before the display sleeps", hay = "screen off dpms idle 10 min rest", page = "battery" }
+  out[#out + 1] = { title = "SLEEP", sub = "POWER", hint = "Time before the machine suspends", hay = "sleep suspend idle 15 min rest", page = "battery" }
+  out[#out + 1] = { title = "HIBERNATE", sub = "POWER", hint = "Time before the machine hibernates", hay = "hibernate idle 30 min rest later", page = "battery" }
+  out[#out + 1] = { title = "ANIMATION SPEED", sub = "STYLE", hint = "Scale every duration", hay = "animation speed motion duration fast slow slider", page = "style" }
+  out[#out + 1] = { title = "BAR POSITION", sub = "STYLE", hint = "Which screen edge holds the bar", hay = "bar position edge top bottom left right", page = "style" }
+  out[#out + 1] = { title = "From wall", sub = "COLOR · WALL", hint = "Palette sampled from the wallpaper", hay = "from wall wallpaper accent sample", themeKind = "wall", themeName = "wall" }
   for _, p in ipairs(Theme.presets or {}) do
     local kind, name = p.kind, p.name
     local label = p.label or name
-    out[#out + 1] = { title = tostring(label), sub = "COLOR · " .. string.upper(tostring(kind or "")), hint = "Palette preset", themeKind = kind, themeName = name }
+    out[#out + 1] = { title = tostring(label), sub = "COLOR · " .. string.upper(tostring(kind or "")), hint = "Palette preset", hay = tostring(label) .. " " .. tostring(name) .. " " .. tostring(kind) .. " color theme palette", themeKind = kind, themeName = name }
   end
   for _, s in ipairs(Theme.styles or {}) do
-    out[#out + 1] = { title = tostring(s.label or s.key), sub = "STYLE", hint = tostring(s.blurb or ""), styleKey = s.key }
+    out[#out + 1] = { title = tostring(s.label or s.key), sub = "STYLE", hint = tostring(s.blurb or ""), hay = tostring(s.key or "") .. " " .. tostring(s.label or "") .. " " .. tostring(s.blurb or "") .. " chrome panel tanjun minimal", styleKey = s.key }
   end
   for _, m in ipairs(Motion.styles or {}) do
-    out[#out + 1] = { title = tostring(m.label or m.key), sub = "MOTION", hint = tostring(m.blurb or ""), motionKey = m.key }
+    out[#out + 1] = { title = tostring(m.label or m.key), sub = "MOTION", hint = tostring(m.blurb or ""), hay = tostring(m.key or "") .. " " .. tostring(m.label or "") .. " " .. tostring(m.blurb or "") .. " animation motion", motionKey = m.key }
   end
-  out[#out + 1] = { title = "UI FONT", sub = "FONT", hint = "Browse interface typefaces", page = "font", face = "ui" }
-  out[#out + 1] = { title = "JAPANESE FONT", sub = "FONT", hint = "Browse Japanese typefaces", page = "font", face = "jp" }
-  out[#out + 1] = { title = "ICON FONT", sub = "FONT", hint = "Browse icon typefaces", page = "font", face = "icons" }
   for _, e in ipairs({ { "top", "TOP" }, { "bottom", "BOTTOM" }, { "left", "LEFT" }, { "right", "RIGHT" } }) do
-    out[#out + 1] = { title = "Bar on " .. e[2], sub = "BAR EDGE", hint = "Move the shell bar", action = "barEdge", value = e[1] }
+    out[#out + 1] = { title = "Bar on " .. e[2], sub = "BAR EDGE", hint = "Move the shell bar", hay = "bar position edge " .. e[1], action = "barEdge", value = e[1] }
   end
   out[#out + 1] = { title = "Glass material", sub = "MATERIAL", hint = Theme.glass() and "On · click to turn off" or "Off · click to turn on", action = "toggleGlass" }
   out[#out + 1] = { title = "Hover menus", sub = "HOVER", hint = Theme.hoverMenus() and "On · click to turn off" or "Off · click to turn on", action = "toggleHover" }
   out[#out + 1] = { title = "Pull colors from wall", sub = "COLOR", hint = "Sample the palette from each wallpaper", action = "sampleWall", value = true }
   out[#out + 1] = { title = "Keep palette on wall", sub = "COLOR", hint = "Do not repaint from the wallpaper", action = "sampleWall", value = false }
-  out[#out + 1] = { title = "Night light", sub = "SCREEN", hint = sfield("nightOn", false) and "On · click to turn off" or "Off · click to turn on", action = "toggleNight" }
+  out[#out + 1] = { title = "Night light", sub = "SCREEN", hint = sfield("nightOn", false) and "On · click to turn off" or "Off · click to turn on", hay = "night light kelvin temperature warmth hyprsunset", action = "toggleNight" }
   for _, d in ipairs({ { "first", "FIRST" }, { "second", "SECOND" }, { "extend", "EXTEND" } }) do
-    out[#out + 1] = { title = "Desk: " .. d[1], sub = "SCREEN", hint = "Send bar and desk to display " .. d[2], action = "desk", value = d[1] }
+    out[#out + 1] = { title = "Desk: " .. d[1], sub = "SCREEN", hint = "Send bar and desk to display " .. d[2], hay = "desk display layout " .. d[1], action = "desk", value = d[1] }
   end
   return out
 end
@@ -1885,7 +2189,7 @@ local function buildHits(query)
   local hits = {}
   local all = catalog()
   for i, item in ipairs(all) do
-    local hay = (tostring(item.title or "") .. " " .. tostring(item.sub or "") .. " " .. tostring(item.hint or "")):lower()
+    local hay = (tostring(item.title or "") .. " " .. tostring(item.sub or "") .. " " .. tostring(item.hint or "") .. " " .. tostring(item.hay or "")):lower()
     local ok = true
     for _, tok in ipairs(tokens) do
       if not hay:find(tok, 1, true) then ok = false; break end
@@ -2032,38 +2336,42 @@ local function settingsView(monitor)
   local looking = trim(queryText) ~= ""
   local hits = looking and buildHits(queryText) or {}
 
-  local railKids = { w = railW, pad_left = 20, pad_right = 14, pad_top = 20, pad_bottom = 16, gap = 14 }
-  local brand = { h = 30, gap = 10, align = "center" }
-  brand[#brand + 1] = text { Theme.tan or "単", font = Theme.fontJp(), size = Theme.typeSeal(), weight = 700, color = t.accent }
-  brand[#brand + 1] = text { "TANJUN", size = 12, weight = 700, tracking = Theme.brandTracking and Theme.brandTracking() or 4, color = t.fg, font = Theme.fontUi() }
+  local railKids = { w = railW, pad_left = 20, pad_right = 14, pad_top = 20, pad_bottom = 16, gap = 12 }
+  local brand = { h = 38, gap = 10, align = "center" }
+  brand[#brand + 1] = text { Theme.tan or "単", font = Theme.fontSeal(), size = 22, weight = 400, color = t.accent, valign = "center" }
+  brand[#brand + 1] = text { "TANJUN", size = 12, weight = 600, tracking = Theme.brandTracking and Theme.brandTracking() or 4, color = t.fg, font = Theme.fontUi(), valign = "center" }
   railKids[#railKids + 1] = row(brand)
   railKids[#railKids + 1] = row { h = 1, bg = Theme.hairline() }
 
-  local railScrollH = math.max(80, cardH - 95)
+  local railScrollH = math.max(80, cardH - 119)
   local pageList = { gap = 2 }
   for _, p in ipairs(Ui.pages or {}) do
     local key = p.key
     local label = tostring(p.label or key)
+    local icon = tostring(p.icon or "•")
     local active = currentPage == key
     local rkids = {
-      key = "settings-page-" .. tostring(key), h = 32, pad_x = 10, gap = 8, justify = "start",
+      key = "settings-page-" .. tostring(key), h = 34, pad_x = 0, gap = 0, align = "center", justify = "start",
       radius = Theme.radius, cursor = "pointer",
       bg = active and Theme.hot() or nil, hover_bg = Theme.hotSoft(),
-      border = active and t.accent or nil,
       on_click = function()
         S.query = ""
         S.hitIndex = 1
         Ui.openSettingsPage(key, monitor and monitor.name or Ui.settingsMonitor)
       end,
-      row { w = 2, h = 14, radius = 1, bg = active and t.accent or "transparent" },
-      text { label, size = 11, weight = active and 700 or 500, tracking = 2, color = active and t.accent or t.fg, font = Theme.fontUi() },
+      col { w = 2, h = 26, bg = active and t.accent or "transparent", radius = 1 },
+      row {
+        pad_left = 12, gap = 10, align = "center",
+        text { icon, font = Theme.fontIcons(), size = 14, color = active and t.accent or t.sub },
+        text { label, size = 12, weight = active and 500 or 400, color = active and t.fg or t.sub, font = Theme.fontUi() },
+      },
     }
-    pageList[#pageList + 1] = button(rkids)
+    pageList[#pageList + 1] = row(rkids)
   end
   railKids[#railKids + 1] = scroll { h = railScrollH, col(pageList) }
 
   local titleText = looking and "RESULTS" or string.upper(tostring((pageDef and pageDef.label) or "SETTINGS"))
-  local titleSize = math.min(28, math.max(16, Theme.fontPx() + 9))
+  local titleSize = math.min(30, math.max(16, math.floor(Theme.fontPx() * 1.85 + 0.5)))
   local subtitle
   if looking then
     if #hits > 0 then
@@ -2103,7 +2411,7 @@ local function settingsView(monitor)
     }
   end
 
-  local header = { h = 38, gap = 12, align = "center" }
+  local header = { h = 42, gap = 12, align = "center" }
   local titleCol = { gap = 0, grow = 1 }
   titleCol[#titleCol + 1] = text { titleText, size = titleSize, weight = 700, tracking = Theme.titleTracking and Theme.titleTracking() or 2, color = t.fg, font = Theme.fontUi() }
   header[#header + 1] = col(titleCol)
@@ -2123,7 +2431,9 @@ local function settingsView(monitor)
     blur = Theme.glass(), clip = true,
     shadow = { y = 12, blur = 28, color = "#00000080" },
     on_click = function() end,
-    animate = Motion.fast or 120,
+    animate = Motion.panel, ease = Motion.enterEase,
+    enter = { opacity = 0, y = Motion.panelY or 18 },
+    exit = { opacity = 0, y = Motion.panelY or 18 },
   }
   card[#card + 1] = row {
     h = cardH, align = "stretch",
@@ -2134,8 +2444,7 @@ local function settingsView(monitor)
 
   return col {
     w_frac = 1, h_frac = 1, align = "center", justify = "center",
-    bg = fade("#000000", 0.55),
-    animate = Motion.fast or 120, enter = { opacity = 0 }, exit = { opacity = 0 },
+    bg = "transparent",
     on_click = function() Ui.closeMenus() end,
     col(card),
   }

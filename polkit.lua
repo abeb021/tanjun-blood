@@ -5,7 +5,9 @@ local Ui = require("state")
 
 polkit.keep()
 
-local P = state { pw = "" }
+-- The input owns the text while typing; only the latest value is kept here
+-- transiently so the ok button can submit it. Nothing survives a request.
+local pw = ""
 
 local function read(mod, key)
   local v = mod[key]
@@ -49,14 +51,14 @@ local function hotSoft() return type(Theme.hotSoft) == "function" and Theme.hotS
 
 local function submit(text)
   local value = text
-  if value == nil then value = P.pw end
+  if value == nil then value = pw end
   value = tostring(value or "")
-  if P.pw ~= "" then P.pw = "" end
+  pw = ""
   polkit.respond(value)
 end
 
 local function cancel()
-  if P.pw ~= "" then P.pw = "" end
+  pw = ""
   polkit.cancel()
 end
 
@@ -75,7 +77,7 @@ watch(function()
   local r = polkit.request
   return r and r.id or nil
 end, function()
-  if P.pw ~= "" then P.pw = "" end
+  pw = ""
 end)
 
 overlay {
@@ -113,7 +115,7 @@ overlay {
       cursor = "default", on_click = function() end,
       animate = Motion.panel, ease = Motion.enterEase or "out",
       enter = { opacity = 0, y = Motion.panelY or 18 },
-      exit = { opacity = 0 },
+      exit = { opacity = 0, y = Motion.panelY or 18 },
     }
 
     local top = row { gap = 10, align = "center" }
@@ -156,8 +158,7 @@ overlay {
     if prompt ~= "" then
       card[#card + 1] = input {
         key = "polkit-" .. tostring(r.id or ""),
-        text = P.pw,
-        placeholder = prompt ~= "" and prompt or "Password",
+        placeholder = "Password",
         placeholder_color = c.fgSub,
         password = not echo,
         focus = true,
@@ -167,7 +168,7 @@ overlay {
         font = uiFont(), size = typeSize("typeBody", 13),
         selection_color = Theme.alpha(c.accent, 0.4),
         animate = Motion.fast,
-        on_change = function(text) P.pw = text end,
+        on_change = function(text) pw = tostring(text or "") end,
         on_submit = function(text) submit(text) end,
       }
     else
@@ -184,7 +185,7 @@ overlay {
       opacity = canSubmit and 1 or 0.4,
       cursor = canSubmit and "pointer" or "default",
       text = "ok", font = uiFont(), size = typeSize("typeCaption", 11),
-      on_click = function() if canSubmit then submit(P.pw) end end,
+      on_click = function() if canSubmit then submit(pw) end end,
     }
     actions[#actions + 1] = button {
       key = "polkit-cancel", w = 72, h = 28, pad_x = 0, radius = rPx, animate = Motion.fast,

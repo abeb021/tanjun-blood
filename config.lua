@@ -20,6 +20,7 @@ paths.configDir = paths.configHome .. "/tanjun"
 paths.configFile = paths.configDir .. "/config.json"
 paths.stateDir = paths.stateHome .. "/tanjun"
 paths.stateFile = paths.stateDir .. "/state.json"
+paths.legacyStateFile = paths.configDir .. "/state.json"
 paths.wallsDir = paths.stateDir .. "/walls"
 paths.legacyWallsDir = paths.configHome .. "/hypr/assets/wallpapers"
 paths.pamDir = paths.configDir .. "/pam"
@@ -59,37 +60,54 @@ local function merge(base, over)
   return out
 end
 
-local function equal(a, b)
-  if type(a) ~= type(b) then return false end
-  if type(a) ~= "table" then return a == b end
-  for k, v in pairs(a) do if not equal(v, b[k]) then return false end end
-  for k in pairs(b) do if a[k] == nil then return false end end
-  return true
+local function trim(s)
+  if type(s) ~= "string" then return "" end
+  return (s:match("^%s*(.-)%s*$")) or ""
 end
 
-local function sparse(v, default)
-  if type(v) ~= "table" then return equal(v, default) and nil or v end
-  local out, any = {}, false
-  for k, x in pairs(v) do
-    local d
-    if type(default) == "table" then d = default[k] end
-    local x2
-    if type(x) == "table" and type(d) == "table" and not (x[1] ~= nil or d[1] ~= nil) then
-      x2 = sparse(x, d)
-    elseif not equal(x, d) and not (x == "" and type(d) == "string") then
-      x2 = clone(x)
-    end
-    if x2 ~= nil then out[k] = x2; any = true end
-  end
-  return any and out or nil
+local function finite(v)
+  local n = tonumber(v)
+  if not n or n ~= n or n == math.huge or n == -math.huge then return nil end
+  return n
 end
 
+local function readZoneFile()
+  if type(__read) ~= "function" then return "" end
+  local text = __read("/etc/timezone")
+  if type(text) ~= "string" or text == "" then return "" end
+  local line = (text:match("^%s*([^\r\n]+)") or "")
+  line = trim(line)
+  if line == "" or line:sub(1, 1) == "/" then return "" end
+  return line
+end
+
+-- Keep the raw file as parsed so unknown top-level and nested keys survive a
+-- write, the way Quickshell's mergedSparse did. A malformed file is left
+-- untouched until the user fixes it.
 local raw = {}
+local parseError = false
 if type(__read) == "function" then
   local text = __read(paths.configFile)
-  if text and #text > 0 then
-    local ok, decoded = pcall(json.decode, text)
-    if ok and type(decoded) == "table" then raw = decoded end
+  if text ~= nil then
+    if type(text) == "string" and #text > 0 then
+      local ok, decoded = pcall(json.decode, text)
+      if ok and type(decoded) == "table" then
+        raw = decoded
+      elseif ok and decoded == nil then
+        if text:match("^%s*null%s*$") then
+          raw = {}
+        else
+          parseError = true
+        end
+      elseif ok then
+        -- Valid JSON scalar: the shell's object adapter saw no keys.
+        raw = {}
+      else
+        parseError = true
+      end
+    else
+      parseError = true
+    end
   end
 end
 
@@ -118,16 +136,165 @@ local function normalize(v)
     if out.services.keyboard == nil then out.services.keyboard = out.keyboard end
     out.keyboard = nil
   end
+  out.themeHook = nil
   return out
 end
 
 local values = merge(DEFAULTS, normalize(raw))
+
+local function prettyZone(id)
+  local s = tostring(id or "")
+  if s == "" then return "Local" end
+  local tail = s:match("([^/]+)$") or s
+  return (tail:gsub("_", " "))
+end
+
+local KNOWN = {
+  clock = { "zones", "twelveHour" },
+  services = { "weatherCity", "backlight", "keyboard", "budsMac", "budsName" },
+  appearance = { "fontUi", "fontJp", "fontIcons", "fontPx", "style", "motion", "motionSpeed", "barEdge", "hoverMenus", "glass" },
+  screens = { "gamma", "nightAt", "dayAt", "nightTemp", "nightOn" },
+  idle = { "dimMin", "lockMin", "dpmsMin", "sleepMin", "hibernateMin" },
+  theme = { "sampleWall" },
+  notifications = { "dnd" },
+}
+local SECTIONS = { "clock", "services", "appearance", "screens", "idle", "theme", "notifications" }
+local FLAT_KEYS = { "zones", "weatherCity", "backlight", "keyboard", "themeHook" }
+
+local function plainZones(z)
+  local out = {}
+  if type(z) ~= "table" then return out end
+  for _, it in ipairs(z) do
+    if type(it) == "table" then
+      local id = tostring(it.id or "")
+      local label = it.label
+      if label == nil or label == "" then label = prettyZone(id) end
+      out[#out + 1] = { id = id, label = tostring(label) }
+    end
+  end
+  return out
+end
+
+-- The known pins that differ from the defaults, like Quickshell sparseObject.
+local function knownSparse()
+  local out = {}
+
+  local clock = type(values.clock) == "table" and values.clock or {}
+  local c = {}
+  local zones = plainZones(clock.zones)
+  if #zones > 0 then c.zones = zones end
+  if clock.twelveHour == true then c.twelveHour = true end
+  if next(c) ~= nil then out.clock = c end
+
+  local services = type(values.services) == "table" and values.services or {}
+  local s = {}
+  for _, key in ipairs(KNOWN.services) do
+    local val = services[key]
+    if type(val) == "string" and val ~= "" then s[key] = val end
+  end
+  if next(s) ~= nil then out.services = s end
+
+  local defAp = DEFAULTS.appearance
+  local ap = type(values.appearance) == "table" and values.appearance or {}
+  local a = {}
+  for _, key in ipairs({ "fontUi", "fontJp", "fontIcons" }) do
+    local val = ap[key]
+    if type(val) == "string" and val ~= "" and val ~= defAp[key] then a[key] = val end
+  end
+  local fontPx = finite(ap.fontPx)
+  if fontPx then
+    fontPx = math.floor(fontPx + 0.5)
+    if fontPx > 0 and fontPx ~= defAp.fontPx then a.fontPx = fontPx end
+  end
+  for _, key in ipairs({ "style", "motion", "barEdge" }) do
+    local val = ap[key]
+    if type(val) == "string" and val ~= "" and val ~= defAp[key] then a[key] = val end
+  end
+  local speed = finite(ap.motionSpeed)
+  if speed then
+    speed = math.floor(speed + 0.5)
+    if speed > 0 and speed ~= defAp.motionSpeed then a.motionSpeed = speed end
+  end
+  if ap.hoverMenus == false then a.hoverMenus = false end
+  if ap.glass == false then a.glass = false end
+  if next(a) ~= nil then out.appearance = a end
+
+  local theme = type(values.theme) == "table" and values.theme or {}
+  if theme.sampleWall == false then out.theme = { sampleWall = false } end
+
+  local notifications = type(values.notifications) == "table" and values.notifications or {}
+  if notifications.dnd == true then out.notifications = { dnd = true } end
+
+  local defSc = DEFAULTS.screens
+  local sc = type(values.screens) == "table" and values.screens or {}
+  local o = {}
+  local gamma = finite(sc.gamma)
+  if gamma then
+    gamma = math.floor(gamma + 0.5)
+    if gamma > 0 and gamma ~= defSc.gamma then o.gamma = gamma end
+  end
+  for _, key in ipairs({ "nightAt", "dayAt" }) do
+    local val = sc[key]
+    if type(val) == "string" and val ~= "" and val ~= defSc[key] then o[key] = val end
+  end
+  local nightTemp = finite(sc.nightTemp)
+  if nightTemp then
+    nightTemp = math.floor(nightTemp + 0.5)
+    if nightTemp > 0 and nightTemp ~= defSc.nightTemp then o.nightTemp = nightTemp end
+  end
+  if sc.nightOn == false then o.nightOn = false end
+  if next(o) ~= nil then out.screens = o end
+
+  local defIdle = DEFAULTS.idle
+  local idle = type(values.idle) == "table" and values.idle or {}
+  local i = {}
+  for _, key in ipairs(KNOWN.idle) do
+    local rawv = idle[key]
+    if rawv ~= nil and rawv ~= "" then
+      local n = finite(rawv)
+      if n then
+        n = math.floor(n + 0.5)
+        if n >= 0 and (n == 0 or n ~= defIdle[key]) then i[key] = n end
+      end
+    end
+  end
+  if next(i) ~= nil then out.idle = i end
+
+  return out
+end
+
+-- Overlay the known pins onto the saved file, preserving unknown sections and
+-- unknown keys inside known sections.
+local function mergedSparse(out)
+  local base = clone(raw)
+  for _, section in ipairs(SECTIONS) do
+    local sec = base[section]
+    if type(sec) ~= "table" then sec = {} end
+    for _, key in ipairs(KNOWN[section]) do sec[key] = nil end
+    local vals = type(out[section]) == "table" and out[section] or {}
+    for k, v in pairs(vals) do sec[k] = clone(v) end
+    if next(sec) ~= nil then base[section] = sec else base[section] = nil end
+  end
+  for _, key in ipairs(FLAT_KEYS) do base[key] = nil end
+  return base
+end
+
 local C = state(values)
-local M = { C = C, defaults = DEFAULTS, paths = paths }
+local M = {
+  C = C,
+  defaults = DEFAULTS,
+  paths = paths,
+  loaded = true,
+  parseError = parseError,
+  _parseError = parseError,
+}
 
 function M.save()
-  local out = sparse(values, DEFAULTS)
-  file.write(paths.configFile, json.encode(out or {}) .. "\n")
+  if parseError then return false end
+  local out = mergedSparse(knownSparse())
+  raw = out
+  file.write(paths.configFile, json.encode(out) .. "\n")
+  return true
 end
 
 -- A state table keeps its values behind a metatable, so pairs() on C would
@@ -149,7 +316,7 @@ function M.set(section, key, value)
 end
 
 function M.plain()
-  return sparse(values, DEFAULTS) or {}
+  return mergedSparse(knownSparse())
 end
 
 function M.appearance() return C.appearance end
@@ -159,23 +326,36 @@ function M.idle() return C.idle end
 function M.clock() return C.clock end
 function M.theme() return C.theme end
 
+local initialZone = readZoneFile()
+local zoneState = state { detected = initialZone }
+if initialZone == "" and type(exec) == "function" then
+  pcall(exec, { "readlink", "/etc/localtime" }, function(out)
+    if zoneState.detected ~= "" then return end
+    if type(out) ~= "string" or out == "" then return end
+    local link = trim(out)
+    local at = link:find("zoneinfo/", 1, true)
+    local z = at and link:sub(at + #"zoneinfo/") or link
+    z = trim(z)
+    if z ~= "" and z:sub(1, 1) ~= "/" then zoneState.detected = z end
+  end)
+end
+
 function M.localZone()
-  local tz = env.TZ
-  if tz and tz ~= "" then return tz end
+  local tz = trim(env.TZ or "")
+  if tz ~= "" then return tz end
+  if zoneState.detected ~= "" then return zoneState.detected end
   return "Local"
 end
 
 function M.prettyZone(id)
-  local s = tostring(id or "")
-  if s == "" then return "Local" end
-  local tail = s:match("([^/]+)$") or s
-  return (tail:gsub("_", " "))
+  return prettyZone(id)
 end
 
 function M.clockZones()
   local z = C.clock and C.clock.zones
   if type(z) ~= "table" or #z == 0 then
-    return { { id = M.localZone(), label = M.prettyZone(M.localZone()) } }
+    local id = M.localZone()
+    return { { id = id, label = M.prettyZone(id) } }
   end
   return z
 end

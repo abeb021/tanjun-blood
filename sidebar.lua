@@ -16,6 +16,7 @@ local GLYPH = {
 
 local S = state {
   cpuOpen = false,
+  netOpen = true,
   presetsOpen = false,
   entries = {},
   folder = "",
@@ -200,6 +201,45 @@ local function prettyPath(path)
   return path
 end
 
+local distroCache = nil
+local function distroLabel()
+  if distroCache ~= nil then return distroCache end
+  if type(__read) ~= "function" then return "" end
+  local text = __read("/etc/os-release") or ""
+  local pretty, name, id = "", "", ""
+  for line in tostring(text):gmatch("[^\r\n]+") do
+    local k, v = line:match("^%s*([%w_]+)%s*=%s*(.-)%s*$")
+    if k then
+      v = (v or ""):gsub('^"', ""):gsub('"$', ""):gsub("^'", ""):gsub("'$", "")
+      if k == "PRETTY_NAME" then pretty = v
+      elseif k == "NAME" then name = v
+      elseif k == "ID" then id = v end
+    end
+  end
+  distroCache = pretty ~= "" and pretty or (name ~= "" and name or id)
+  return distroCache
+end
+
+local function kernelLabel()
+  local k = tostring(system.kernel or "")
+  if k ~= "" then return k end
+  if type(__read) == "function" then
+    local raw = __read("/proc/sys/kernel/osrelease") or ""
+    return (tostring(raw):match("^%s*(.-)%s*$")) or ""
+  end
+  return ""
+end
+
+local function vpnName()
+  local ok, P = pcall(require, "popouts")
+  if ok and type(P) == "table" and P.vpn then
+    local n = P.vpn.name
+    if type(n) == "function" then n = n() end
+    return tostring(n or "")
+  end
+  return ""
+end
+
 local function parentPath(path)
   path = tostring(path or "")
   if path == "" or path == "/" then return "/" end
@@ -224,7 +264,18 @@ local function loadFolder(folder)
   local requested = folder
   local ok = pcall(Wall.listDir, requested, function(list)
     if S.folder ~= requested then return end
-    S.entries = type(list) == "table" and list or {}
+    local entries = {}
+    for _, e in ipairs(type(list) == "table" and list or {}) do
+      if type(e) == "table" then
+        local name = type(e.name) == "string" and e.name or nil
+        if not name then
+          local path = type(e.path) == "string" and e.path or ""
+          name = path:match("([^/]+)$") or ""
+        end
+        if name ~= "" and name:sub(1, 1) ~= "." then entries[#entries + 1] = e end
+      end
+    end
+    S.entries = entries
     S.loading = false
   end)
   if not ok then
@@ -242,9 +293,18 @@ end
 local function headerBlock(c)
   local user = env.USER or env.LOGNAME or ""
   local dateShort = clockText("dateShort", time.format("%d.%m"))
-  local kernel = system.kernel or ""
+  local distro = distroLabel()
+  local kernel = kernelLabel()
+  local machine = ""
+  if distro ~= "" and kernel ~= "" then
+    machine = distro .. "  ·  " .. kernel
+  elseif distro ~= "" then
+    machine = distro
+  elseif kernel ~= "" then
+    machine = kernel
+  end
   local subline = dateShort
-  if kernel ~= "" then subline = subline .. "  ·  Linux " .. kernel end
+  if machine ~= "" then subline = subline .. "  ·  " .. machine end
   local sealSize = typeSize("typeSeal", 18)
   local seal = col {
     gap = 0, align = "center", justify = "center",
@@ -393,22 +453,38 @@ local function hostBlock(c)
   else
     netText = "offline"
   end
+  local vpn = vpnName()
+  local vpnUp = vpn ~= ""
+  if vpnUp then netText = netText .. "  ·  vpn " .. vpn end
+  local netColor = vpnUp and c.accent or (connected and c.fg or c.fgSub)
   local netHead = row {
     gap = 8, align = "center",
-    icon { connected and GLYPH.wifi or GLYPH.offline, size = 13, font = iconFont(), color = connected and c.fg or c.fgSub },
-    text { netText, lines = 1, size = 12, color = c.fg, grow = 1, shrink = 1, font = fontFor(netText) },
-  }
-  local traffic = row { gap = 12, align = "center",
-    row { gap = 6, align = "center", w = halfW,
-      icon { GLYPH.down, size = 12, font = iconFont(), color = c.fg },
-      text { formatRate(network.down), lines = 1, size = 11, color = c.fg, grow = 1, shrink = 1, font = uiFont(), tnum = true },
+    button {
+      key = "sidebar-net-toggle",
+      w = 16, h = 16, pad_x = 0, radius = radius(), animate = Motion.fast,
+      bg = "transparent", hover_bg = hot(), hover_color = c.accent,
+      cursor = "pointer",
+      color = netColor,
+      text = connected and GLYPH.wifi or GLYPH.offline,
+      font = iconFont(), size = 13,
+      on_click = function() S.netOpen = not S.netOpen end,
     },
-    row { gap = 6, align = "center", w = halfW,
-      icon { GLYPH.up, size = 12, font = iconFont(), color = c.fg },
-      text { formatRate(network.up), lines = 1, size = 11, color = c.fg, grow = 1, shrink = 1, font = uiFont(), tnum = true },
-    },
+    text { netText, lines = 1, size = 12, color = netColor, grow = 1, shrink = 1, font = fontFor(netText) },
   }
-  rows[#rows + 1] = col { gap = 4, align = "stretch", netHead, traffic }
+  local netBlock = { gap = 4, align = "stretch", netHead }
+  if S.netOpen then
+    netBlock[#netBlock + 1] = row { gap = 12, align = "center",
+      row { gap = 6, align = "center", w = halfW,
+        icon { GLYPH.down, size = 12, font = iconFont(), color = c.fg },
+        text { formatRate(network.down), lines = 1, size = 11, color = c.fg, grow = 1, shrink = 1, font = uiFont(), tnum = true },
+      },
+      row { gap = 6, align = "center", w = halfW,
+        icon { GLYPH.up, size = 12, font = iconFont(), color = c.fg },
+        text { formatRate(network.up), lines = 1, size = 11, color = c.fg, grow = 1, shrink = 1, font = uiFont(), tnum = true },
+      },
+    }
+  end
+  rows[#rows + 1] = col(netBlock)
 
   local procs = system.processes or {}
   for i = 1, math.min(#procs, 6) do
@@ -597,7 +673,7 @@ local function wallsView(c)
           radius = r, cursor = "pointer", animate = Motion.fast,
           on_click = function()
             if type(Wall.setWallpaper) == "function" then Wall.setWallpaper(path) end
-            Ui.closeMenus()
+            Ui.wallsOpen = false
           end,
           text { GLYPH.video, font = iconFont(), size = 22, color = c.fgSub },
           text { name, w = 120, lines = 2, text_align = "center", size = 10, color = c.fg, font = fontFor(name) },
@@ -609,7 +685,7 @@ local function wallsView(c)
           radius = r, clip = true, cursor = "pointer", animate = Motion.fast,
           on_click = function()
             if type(Wall.setWallpaper) == "function" then Wall.setWallpaper(path) end
-            Ui.closeMenus()
+            Ui.wallsOpen = false
           end,
           image { src = path, w = 140, h = 90, fit = "cover" },
           row { w = 140, h = 20, align = "center", justify = "center", pad_x = 4,
@@ -620,6 +696,10 @@ local function wallsView(c)
     end
     out[#out + 1] = grid(cells)
   end
+  local sample = Config.C.theme.sampleWall ~= false
+  out[#out + 1] = ghost(sample and "colors · pull" or "colors · keep", function()
+    Config.update("theme", { sampleWall = not (Config.C.theme.sampleWall ~= false) })
+  end, { key = "wall-sample", active = sample, h = 28 })
   return col(out)
 end
 
@@ -636,10 +716,13 @@ end)
 
 watch(function() return Ui.wallsOpen end, function(open)
   if not open then return end
-  local folder = Ui.wallFolder
-  if type(folder) ~= "string" or folder == "" then folder = wallPath("wallDir", "wallsDir") end
-  if folder ~= "" and Ui.wallFolder ~= folder then Ui.setWallFolder(folder) end
-  if folder ~= "" then loadFolder(folder) end
+  local folder = wallPath("wallDir", "wallsDir")
+  if folder == "" then
+    folder = Ui.wallFolder
+  end
+  if type(folder) ~= "string" or folder == "" then return end
+  if Ui.wallFolder ~= folder then Ui.setWallFolder(folder) end
+  loadFolder(folder)
 end)
 
 watch(function() return Ui.wallFolder end, function(folder)
@@ -671,15 +754,16 @@ overlay {
     local cardPad = pad()
     local body = scroll { h = maxH - cardPad * 2 }
     body[#body + 1] = Ui.wallsOpen and wallsView(c) or mainContent(c, monitor)
+    local drawerW = 320
     local card = col {
-      w = 320, h = maxH, pad = cardPad, gap = 0, align = "stretch", clip = true,
+      w = drawerW, h = maxH, pad = cardPad, gap = 0, align = "stretch", clip = true,
       bg = (type(Theme.glass) == "function" and Theme.glass()) and Theme.glassSurface() or c.bg,
       border = cardBorder(c), border_width = 1, radius = radius(),
       blur = type(Theme.glass) == "function" and Theme.glass() or false,
       on_click = function() end,
       animate = Motion.panel, ease = Motion.easeOut,
-      enter = { opacity = 0, x = -(Motion.panelY or 18) },
-      exit = { opacity = 0, x = -(Motion.panelY or 18) },
+      enter = { opacity = 0, x = -drawerW },
+      exit = { opacity = 0, x = -drawerW },
     }
     card[#card + 1] = body
     -- A reserved bar already takes its strip out of the overlay window.

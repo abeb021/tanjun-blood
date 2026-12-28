@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Link this checkout and the compositor config for one user. Does not install
-# packages, write PAM files or kill processes.
+# Link this checkout and the compositor config for one user. Installs missing
+# Arch packages when pacman is present; never overwrites existing user config,
+# state or compositor files. Does not kill processes.
 #
 #   bash scripts/setup.sh              # detect the compositor of this session
 #   bash scripts/setup.sh --niri
@@ -128,17 +129,57 @@ EOF
 }
 
 seed_state() {
-  mkdir -p "$CFG/tanjun" "$STATE" || die "could not create config directories"
-  if [[ ! -e "$STATE/state.json" && ! -L "$STATE/state.json" ]]; then
-    if ! write_file_atomic "$STATE/state.json" 644 <<'EOF'
+  mkdir -p "$CFG/tanjun" "$STATE" "$STATE/walls" || die "could not create config/state directories"
+  local dest="$STATE/state.json"
+  local legacy="$CFG/tanjun/state.json"
+  if [[ ! -e "$dest" && ! -L "$dest" ]]; then
+    if [[ -f "$legacy" ]]; then
+      if ! write_file_atomic "$dest" 644 <"$legacy"; then
+        die "could not migrate $legacy to $dest"
+      fi
+      echo "state   $dest (migrated from $legacy)"
+    else
+      if ! write_file_atomic "$dest" 644 <<'EOF'
 {"kind":"dark","name":"monochrome"}
 EOF
-    then
-      die "could not write $STATE/state.json"
+      then
+        die "could not write $dest"
+      fi
+      echo "state   $dest"
     fi
-    echo "state   $STATE/state.json"
   else
-    echo "state   $STATE/state.json (kept)"
+    echo "state   $dest (kept)"
+  fi
+}
+
+# Arch only: install the runtime tools and fonts the config calls. Other
+# distributions keep their own package manager and setup still links files.
+install_pkgs() {
+  if [[ ! -x /usr/bin/pacman || "${TANJUN_SKIP_PACKAGES:-0}" == 1 ]]; then
+    return 0
+  fi
+  local pkgs=(
+    python cliphist wl-clipboard brightnessctl playerctl libqalculate
+    libnotify matugen curl fontconfig kitty yazi bluez-utils ffmpeg mpvpaper
+    ttf-jetbrains-mono noto-fonts-cjk ttf-nerd-fonts-symbols
+  )
+  if [[ "$COMPOSITOR" == niri ]]; then
+    pkgs+=(swaybg wl-gammarelay-rs xwayland-satellite)
+  else
+    pkgs+=(hyprpaper hyprsunset hyprshot)
+  fi
+  local missing=() p
+  for p in "${pkgs[@]}"; do
+    /usr/bin/pacman -Qq "$p" >/dev/null 2>&1 || missing+=("$p")
+  done
+  if [[ ${#missing[@]} -eq 0 ]]; then
+    return 0
+  fi
+  echo "install ${missing[*]}"
+  if [[ "$(id -u)" -eq 0 ]]; then
+    /usr/bin/pacman -S --needed --noconfirm "${missing[@]}" || echo "warning: pacman could not install all packages" >&2
+  else
+    sudo /usr/bin/pacman -S --needed --noconfirm "${missing[@]}" || echo "warning: pacman could not install all packages" >&2
   fi
 }
 
@@ -269,6 +310,7 @@ if ! command -v python3 >/dev/null 2>&1; then
   echo "warning: python3 is not on PATH; scripts and niri colour seeding need it." >&2
 fi
 
+install_pkgs
 link_path "$ROOT" "$DATA" || die "could not link $DATA"
 seed_state
 install_font

@@ -5,8 +5,20 @@ local Motion = require("motion")
 local Ui = require("state")
 local Clock = require("clock")
 local Wall = require("wall")
+local Compositor = require("compositor")
 
 local Lock = {}
+
+local BATTERY_IDLE = {
+  [0] = "󰂎", "󰁺", "󰁻", "󰁼", "󰁽", "󰁾", "󰁿", "󰂀", "󰂁", "󰂂", "󰁹",
+}
+
+local function batteryGlyph(pct, charging)
+  if charging then return "󰂄" end
+  local i = math.floor((tonumber(pct) or 0) / 10 + 0.5)
+  if i < 0 then i = 0 elseif i > 10 then i = 10 end
+  return BATTERY_IDLE[i] or "󰁹"
+end
 
 local function textOf(v)
   return type(v) == "string" and v or ""
@@ -54,11 +66,56 @@ local function wallStillPath()
   return type(path) == "string" and path or ""
 end
 
-local function localZone()
-  if type(Clock.tzId) == "function" then return textOf(Clock.tzId()) end
-  if type(Clock.tzId) == "string" then return Clock.tzId end
-  if type(Config.localZone) == "function" then return textOf(Config.localZone()) end
-  return ""
+local function selectedZone()
+  local id = ""
+  if type(Clock.tzId) == "function" then
+    id = textOf(Clock.tzId())
+  elseif type(Clock.tzId) == "string" then
+    id = Clock.tzId
+  end
+  if id == "" and type(Config.localZone) == "function" then id = textOf(Config.localZone()) end
+  return id
+end
+
+local function textFont(s, fallback)
+  if type(Theme.fontFor) == "function" then
+    local ok, f = pcall(Theme.fontFor, tostring(s or ""))
+    if ok and type(f) == "string" and f ~= "" then return f end
+  end
+  return fallback
+end
+
+local function layoutLabel()
+  local code = ""
+  if type(Compositor) == "table" and type(Compositor.keymap) == "function" then
+    local ok, v = pcall(Compositor.keymap)
+    if ok and type(v) == "string" then code = v end
+  end
+  if code == "" then
+    local ok, v = pcall(function() return keyboard.code end)
+    if ok and type(v) == "string" then code = v end
+  end
+  local low = code:lower()
+  if low == "" then return "EN" end
+  if low == "us" or low:find("english", 1, true) then return "EN" end
+  if low == "ru" or low:find("russian", 1, true) then return "RU" end
+  return low:upper()
+end
+
+local function cycleLayout()
+  if type(Compositor) == "table" and type(Compositor.cycleLayout) == "function" then
+    pcall(Compositor.cycleLayout)
+  end
+end
+
+local function batteryInfo()
+  local ok, available, pct, charging = pcall(function()
+    return battery.available == true, tonumber(battery.percent) or 0, battery.charging == true
+  end)
+  if not ok or not available then return nil end
+  local percent = math.floor(pct + 0.5)
+  if percent < 0 then percent = 0 elseif percent > 100 then percent = 100 end
+  return { percent = percent, charging = charging == true }
 end
 
 local function formatTime(id)
@@ -82,7 +139,7 @@ local function dateLabel()
   elseif type(Clock.date) == "string" and Clock.date ~= "" then
     return Clock.date
   end
-  return time.format("%A, %-d %B")
+  return time.format("%A, %-d %B %Y")
 end
 
 local function tzLabel(id)
@@ -138,30 +195,40 @@ local function lockView(monitor)
   local critical = colorOf(c, "critical", colorOf(c, "danger", "#ef4444"))
   local uiFont = fontOf("fontUi", "JetBrains Mono")
   local sealFont = fontOf("fontSeal", uiFont)
+  local iconsFont = fontOf("fontIcons", "Symbols Nerd Font")
+  local radiusPx = sizeOf("radius", 1)
+  local fontPx = sizeOf("fontPx", 13)
+  local captionSize = sizeOf("typeCaption", math.max(10, fontPx - 2))
+  local bodySize = sizeOf("typeBody", fontPx)
+  local displaySize = math.floor(fontPx * 6 + 0.5)
+  local sealSize = sizeOf("typeSeal", fontPx + 5)
+  local pad = sizeOf("pad", 14)
 
   local checking = lock.checking == true
   local prompt = textOf(lock.prompt)
   local lockError = textOf(lock.error)
   local lockInfo = textOf(lock.info)
 
-  local localId = localZone()
-  local localLabel = tzLabel(localId)
+  -- Original LockSurface uses the selected clock zone (Clock.tzId) for the
+  -- headline and the zone label, and lists every other configured zone below.
+  local selectedId = selectedZone()
+  local selectedLabel = tzLabel(selectedId)
   local still = wallStillPath()
 
-  local zrow = { align = "center", gap = 16 }
-  if localLabel ~= "" then
-    zrow[#zrow + 1] = text { localLabel, font = uiFont, size = sizeOf("typeCaption", 11), color = Theme.alpha(fg, 0.72) }
+  local hoverBg = colorOf(c, "surfaceHover", "#2e2e36")
+  if type(Theme.hotSoft) == "function" then
+    local ok, v = pcall(Theme.hotSoft)
+    if ok and type(v) == "string" and v ~= "" then hoverBg = v end
   end
-  for _, z in ipairs(zones()) do
-    local zid = zoneId(z)
-    if zid ~= "" and not sameZone(zid, localId) then
-      local zname = zoneName(z, zid)
-      zrow[#zrow + 1] = text { zname .. "  " .. formatTime(zid), font = uiFont, size = sizeOf("typeCaption", 11), color = Theme.alpha(fgSub, 0.86) }
-    end
+  local borderDefault = Theme.alpha(fg, 0.18)
+  if type(Theme.popBorder) == "function" then
+    local ok, v = pcall(Theme.popBorder)
+    if ok and type(v) == "string" and v ~= "" then borderDefault = v end
+  elseif type(Theme.hairline) == "function" then
+    local ok, v = pcall(Theme.hairline)
+    if ok and type(v) == "string" and v ~= "" then borderDefault = v end
   end
-  local zoneRow = #zrow > 0 and row(zrow) or nil
-
-  local borderColor = Theme.alpha(fg, 0.18)
+  local borderColor = borderDefault
   if checking then
     borderColor = accent
   elseif lockError ~= "" then
@@ -169,17 +236,18 @@ local function lockView(monitor)
   end
 
   local field = input {
-    w = 300, h = 36, grow = 0, pad_x = 12, radius = 6,
+    key = "lock-password",
+    w = 360, h = 36, grow = 0, pad_x = 10, radius = radiusPx,
     focus = true, password = true,
     placeholder = prompt ~= "" and prompt or "Password",
     placeholder_color = Theme.alpha(fgSub, 0.7),
-    bg = surface, color = critical,
+    bg = surface, color = fg,
     border = borderColor, border_width = 1,
-    font = uiFont, size = sizeOf("typeBody", 13),
+    font = uiFont, size = bodySize,
     animate = Motion.fast, ease = Motion.easeOut,
   }
 
-  local hint, hintColor = " ", Theme.alpha(fgSub, 0.75)
+  local hint, hintColor = " ", fgSub
   if checking then
     hint, hintColor = "Checking...", accent
   elseif lockError ~= "" then
@@ -187,47 +255,51 @@ local function lockView(monitor)
   elseif lockInfo ~= "" then
     hint, hintColor = lockInfo, fgSub
   end
+  -- The original showed "fingerprint" while its fingerprint PAM context ran.
+  -- Bloodshell's lock has no fingerprint state: PAM still handles whatever the
+  -- service file allows, but the view keeps the password field and no fake hint.
 
-  local note = lockError ~= "" and "PAM login" or " "
-  local form = col {
-    align = "center", gap = 7,
-    field,
-    text { hint, font = uiFont, size = sizeOf("typeBody", 13), color = hintColor, text_align = "center", max_w = 420, lines = 2 },
-    text { note, font = uiFont, size = sizeOf("typeCaption", 11), color = Theme.alpha(fgSub, 0.5), text_align = "center" },
+  local face = col { w = 360, align = "center", gap = 4 }
+  local timeText = formatTime(selectedId)
+  face[#face + 1] = text {
+    timeText, w = 360, text_align = "center",
+    font = uiFont, size = displaySize, weight = 300, tracking = -1, color = fg,
   }
-
-  local head = col {
-    align = "center", gap = 2,
-    text { Theme.tan or "単", font = sealFont, size = 36, color = accent },
-    text { formatTime(localId), font = uiFont, size = 64, weight = 300, color = fg },
-    text { dateLabel(), font = uiFont, size = sizeOf("typeTitle", 16), color = Theme.alpha(fgSub, 0.95) },
+  local dateText = dateLabel()
+  face[#face + 1] = text {
+    dateText, w = 360, text_align = "center",
+    font = textFont(dateText, uiFont), size = captionSize, color = fgSub,
   }
-
-  local inner = { align = "center", gap = 20 }
-  inner[#inner + 1] = head
-  if zoneRow then inner[#inner + 1] = zoneRow end
-  inner[#inner + 1] = form
-
-  local bits = { align = "center", gap = 14 }
-  local user = anyText(env.USER, env.LOGNAME)
-  if user ~= "" then
-    bits[#bits + 1] = text { user, font = uiFont, size = sizeOf("typeCaption", 11), color = Theme.alpha(fgSub, 0.8) }
+  if selectedLabel ~= "" then
+    face[#face + 1] = text {
+      selectedLabel, w = 360, text_align = "center",
+      font = textFont(selectedLabel, uiFont), size = captionSize, color = fgSub,
+    }
   end
-  if battery.available then
-    local pct = tonumber(battery.percent) or 0
-    local state = textOf(battery.state)
-    local suffix = ""
-    if battery.charging then
-      suffix = " charging"
-    elseif state == "discharging" then
-      suffix = " on battery"
-    elseif battery.full then
-      suffix = " full"
+  for _, z in ipairs(zones()) do
+    local zid = zoneId(z)
+    if zid ~= "" and not sameZone(zid, selectedId) then
+      local zname = zoneName(z, zid)
+      local line = formatTime(zid) .. "  ·  " .. zname
+      face[#face + 1] = text {
+        line, w = 360, text_align = "center",
+        font = textFont(line, uiFont), size = captionSize, color = fgSub,
+      }
     end
-    bits[#bits + 1] = text { string.format("%d%%", math.floor(pct + 0.5)) .. suffix, font = uiFont, size = sizeOf("typeCaption", 11), color = Theme.alpha(fgSub, 0.8) }
   end
+  face[#face + 1] = row { w = 1, h = pad }
+  face[#face + 1] = field
+  face[#face + 1] = text {
+    hint, w = 360, max_w = 360, lines = 2, text_align = "center",
+    font = textFont(hint, uiFont), size = captionSize, color = hintColor,
+    min_h = captionSize + 2,
+  }
 
   local root = { w_frac = 1, h_frac = 1, bg = bg }
+  if type(monitor) == "table" then
+    local mw, mh = tonumber(monitor.width), tonumber(monitor.height)
+    if mw and mh and mw > 0 and mh > 0 then root.w, root.h = mw, mh end
+  end
   if still ~= "" then
     root[#root + 1] = image { src = still, w_frac = 1, h_frac = 1, fit = "cover" }
   end
@@ -235,16 +307,55 @@ local function lockView(monitor)
     w_frac = 1, h_frac = 1,
     bg = still ~= "" and { Theme.alpha(bg, 0.42), Theme.alpha(bg, 0.86), angle = 180 } or bg,
   }
-  if #bits > 0 then
+  root[#root + 1] = col {
+    w_frac = 1, h_frac = 1, align = "center", justify = "center",
+    pad_bottom = 48, pad_x = 24,
+    face,
+  }
+
+  root[#root + 1] = col {
+    w_frac = 1, h_frac = 1, align = "start", justify = "start", pad = pad,
+    text { Theme.tan or "単", font = sealFont, size = sealSize, color = accent },
+  }
+
+  root[#root + 1] = col {
+    w_frac = 1, h_frac = 1, align = "end", justify = "start",
+    pad_top = pad - 4, pad_right = pad - 4,
+    button {
+      key = "lock-layout",
+      w = 40, h = 28, pad_x = 0, radius = radiusPx,
+      bg = "transparent", hover_bg = hoverBg,
+      text = layoutLabel(),
+      font = uiFont, size = captionSize, color = fg,
+      animate = Motion.fast, ease = Motion.easeOut,
+      on_click = cycleLayout,
+    },
+  }
+
+  local bat = batteryInfo()
+  if bat then
+    local low = bat.percent <= 15
     root[#root + 1] = col {
-      w_frac = 1, h_frac = 1, align = "center", justify = "end", pad_bottom = 28, pad_x = 24,
-      row(bits),
+      w_frac = 1, h_frac = 1, align = "start", justify = "end", pad = pad,
+      row {
+        align = "center", gap = 6,
+        text {
+          batteryGlyph(bat.percent, bat.charging),
+          font = iconsFont, size = 13, color = low and critical or fg, text_align = "center",
+        },
+        text { tostring(bat.percent), font = uiFont, size = captionSize, color = fgSub, tnum = true },
+      },
     }
   end
-  root[#root + 1] = col {
-    w_frac = 1, h_frac = 1, align = "center", justify = "center", pad = 24,
-    col(inner),
-  }
+
+  local user = anyText(env.USER, env.LOGNAME)
+  if user ~= "" then
+    root[#root + 1] = col {
+      w_frac = 1, h_frac = 1, align = "end", justify = "end", pad = pad,
+      text { user, font = textFont(user, uiFont), size = captionSize, color = fgSub },
+    }
+  end
+
   return stack(root)
 end
 

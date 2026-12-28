@@ -5,6 +5,15 @@ local C = state { list = {}, pick = "", night = false, nightK = 6500 }
 local SCALES = { 1, 1.2, 1.25, 1.5, 1.75, 2 }
 local sunsetPath = Config.paths.configHome .. "/hypr/hyprsunset.conf"
 local lastGamma = -1
+local niriGammaWant = nil
+local niriGammaBusy = nil
+local appliedRows = {}
+local internalIntent = nil
+local pinnedRows = nil
+local fallbackActive = false
+local fallbackTries = 0
+local fallbackTimer = nil
+local refreshSoon = nil
 
 local Screens = { C = C, scales = SCALES, sunsetPath = sunsetPath }
 
@@ -34,6 +43,18 @@ local function numText(v)
   s = s:gsub("0+$", ""):gsub("%.$", "")
   if s == "" or s == "-0" then s = "0" end
   return s
+end
+
+local function kdlStr(s)
+  local t = tostring(s or "")
+  t = t:gsub("\\", "\\\\"):gsub('"', '\\"'):gsub("[\r\n]", " ")
+  return t
+end
+
+local function luaStr(s)
+  local t = tostring(s or "")
+  t = t:gsub("\\", "\\\\"):gsub('"', '\\"'):gsub("[\r\n]", " ")
+  return t
 end
 
 local function compactMode(s)
@@ -72,7 +93,7 @@ local function normalizeRow(r)
     desc = tostring(r.desc or ""),
     width = math.floor((tonumber(r.width) or 0) + 0.5),
     height = math.floor((tonumber(r.height) or 0) + 0.5),
-    scale = tonumber(r.scale) or 1,
+    scale = (tonumber(r.scale) or 1) > 0 and tonumber(r.scale) or 1,
     mode = compactMode(r.mode or ""),
     modes = {},
     x = tonumber(r.x) or 0,
@@ -83,11 +104,169 @@ local function normalizeRow(r)
   return out
 end
 
+local function cloneRow(r)
+  local out = {}
+  for k, v in pairs(r or {}) do
+    if k == "modes" and type(v) == "table" then
+      local modes = {}
+      for i, md in ipairs(v) do modes[i] = md end
+      out.modes = modes
+    else
+      out[k] = v
+    end
+  end
+  return out
+end
+
+local function cloneRows(rows)
+  local out = {}
+  for i, r in ipairs(rows or {}) do out[i] = cloneRow(r) end
+  return out
+end
+
+local function internalOf(rows)
+  for _, r in ipairs(rows or {}) do
+    local n = tostring(r.name or "")
+    if n:sub(1, 3) == "eDP" or n:sub(1, 4) == "LVDS" then return r end
+  end
+  return (rows and rows[1]) or nil
+end
+
+local function externalOf(rows, internal)
+  if not internal then return nil end
+  for _, r in ipairs(rows or {}) do
+    if r.name ~= internal.name then return r end
+  end
+  return nil
+end
+
+local function rowWidth(row)
+  local w = tonumber(row and row.width) or 0
+  if w > 0 then return w end
+  local mw = tostring((row and row.mode) or ""):match("^(%d+)x")
+  return tonumber(mw) or 1920
+end
+
+local function litCount(rows)
+  local n = 0
+  for _, r in ipairs(rows or {}) do
+    if not r.disabled then n = n + 1 end
+  end
+  return n
+end
+
+local function rowSignature(r)
+  local mode = compactMode(r.mode or "")
+  local sc = math.floor((tonumber(r.scale) or 1) * 10000 + 0.5)
+  local x = math.floor((tonumber(r.x) or 0) + 0.5)
+  local y = math.floor((tonumber(r.y) or 0) + 0.5)
+  return table.concat({ r.disabled and "0" or "1", mode, tostring(sc), tostring(x), tostring(y) }, "|")
+end
+
+local function syncApplied(rows)
+  local seen = {}
+  for _, r in ipairs(rows or {}) do
+    if r and r.name then
+      appliedRows[r.name] = rowSignature(r)
+      seen[r.name] = true
+    end
+  end
+  for name in pairs(appliedRows) do
+    if not seen[name] then appliedRows[name] = nil end
+  end
+end
+
+local function rememberInternalIntent(rows, preservePin)
+  local internal = internalOf(rows)
+  if internal and not internal.disabled and not fallbackActive then
+    internalIntent = cloneRow(internal)
+  end
+  if not preservePin and not fallbackActive and litCount(rows) > 0 then
+    pinnedRows = cloneRows(rows)
+  end
+end
+
+local function externalReturned(rows, internal)
+  local intName = internal and internal.name or nil
+  local anyOther, litOther = false, false
+  for _, r in ipairs(rows or {}) do
+    if r.name ~= intName then
+      anyOther = true
+      if not r.disabled then litOther = true end
+    end
+  end
+  if litOther then return true end
+  if not anyOther then return false end
+  for _, r in ipairs(pinnedRows or {}) do
+    if r.name ~= intName and not r.disabled then return true end
+  end
+  return false
+end
+
+local function mergePinnedRows(rows)
+  if type(pinnedRows) ~= "table" or #pinnedRows == 0 then return nil end
+  local byName = {}
+  for _, r in ipairs(rows or {}) do byName[r.name] = r end
+  local out, seen = {}, {}
+  for _, pr in ipairs(pinnedRows) do
+    local cur = byName[pr.name]
+    if cur then
+      local nr = cloneRow(cur)
+      nr.disabled = pr.disabled == true
+      if pr.mode and pr.mode ~= "" then nr.mode = pr.mode end
+      local sc = tonumber(pr.scale)
+      if sc and sc > 0 then nr.scale = sc end
+      nr.x = tonumber(pr.x) or nr.x
+      nr.y = tonumber(pr.y) or nr.y
+      out[#out + 1] = nr
+      seen[pr.name] = true
+    end
+  end
+  if #out == 0 then return nil end
+  for _, r in ipairs(rows or {}) do
+    if not seen[r.name] then out[#out + 1] = r end
+  end
+  return out
+end
+
+local function scheduleFallback()
+  if fallbackTimer then fallbackTimer:stop(); fallbackTimer = nil end
+  fallbackTimer = timer(350, function()
+    fallbackTimer = nil
+    if type(Screens.ensureLit) == "function" then pcall(Screens.ensureLit) end
+  end)
+end
+
 local function adopt(rows)
   local list = {}
   for _, r in ipairs(rows or {}) do
     if type(r) == "table" and r.name and tostring(r.name) ~= "" then
       list[#list + 1] = normalizeRow(r)
+    end
+  end
+  local applied = list
+  local restore = false
+  if fallbackActive then
+    local internal = internalOf(list)
+    if externalReturned(list, internal) then
+      local merged = mergePinnedRows(list)
+      if merged then
+        list = merged
+      else
+        local copied = {}
+        for i, r in ipairs(list) do
+          local nr = cloneRow(r)
+          if internal and nr.name == internal.name then
+            nr.disabled = true
+            nr.x, nr.y = 0, 0
+          end
+          copied[i] = nr
+        end
+        list = copied
+      end
+      restore = true
+      fallbackActive = false
+      fallbackTries = 0
     end
   end
   local pick = tostring(C.pick or "")
@@ -100,6 +279,13 @@ local function adopt(rows)
   end
   C.list = list
   C.pick = pick
+  syncApplied(applied)
+  rememberInternalIntent(list, restore)
+  if restore then
+    pinnedRows = cloneRows(list)
+    Screens.applyRows(list)
+  end
+  scheduleFallback()
 end
 
 local function parseNiriOutputs(raw)
@@ -150,7 +336,7 @@ local function parseNiriOutputs(raw)
       desc = desc,
       width = math.floor(width + 0.5),
       height = math.floor(height + 0.5),
-      scale = tonumber(logical and logical.scale) or 1,
+      scale = (tonumber(logical and logical.scale) or 1) > 0 and tonumber(logical and logical.scale) or 1,
       mode = mode,
       modes = modes,
       x = tonumber(logical and logical.x) or 0,
@@ -200,7 +386,7 @@ local function parseHyprMonitors(text)
           desc = trim(tostring(m.description or m.make or "")),
           width = w,
           height = h,
-          scale = tonumber(m.scale) or 1,
+          scale = (tonumber(m.scale) or 1) > 0 and tonumber(m.scale) or 1,
           mode = mode,
           modes = modes,
           x = tonumber(m.x) or 0,
@@ -252,7 +438,7 @@ function Screens.refresh()
     end
   elseif k == "hyprland" or (k == "" and env.HYPRLAND_INSTANCE_SIGNATURE and env.HYPRLAND_INSTANCE_SIGNATURE ~= "") then
     local function fallback()
-      pcall(exec, { "hyprctl", "-j", "monitors" }, function(out, code)
+      pcall(exec, { "hyprctl", "monitors", "all", "-j" }, function(out, code)
         if code == 0 and out and out ~= "" then
           local rows = parseHyprMonitors(out)
           if rows then adopt(rows) end
@@ -261,7 +447,7 @@ function Screens.refresh()
     end
     if env.HYPRLAND_INSTANCE_SIGNATURE and env.HYPRLAND_INSTANCE_SIGNATURE ~= "" then
       local ok = pcall(function()
-        hypr.query("j/monitors", function(text)
+        hypr.query("j/monitors all", function(text)
           local rows = parseHyprMonitors(text or "")
           if rows then adopt(rows) else fallback() end
         end)
@@ -349,20 +535,6 @@ Screens.fmtScale = fmtScale
 Screens.compactMode = compactMode
 Screens.sameMode = sameMode
 
-local function cloneRow(r)
-  local out = {}
-  for k, v in pairs(r) do
-    if k == "modes" and type(v) == "table" then
-      local modes = {}
-      for i, md in ipairs(v) do modes[i] = md end
-      out.modes = modes
-    else
-      out[k] = v
-    end
-  end
-  return out
-end
-
 local function patchRow(row)
   local list, found = {}, false
   for i, r in ipairs(C.list or {}) do
@@ -379,12 +551,11 @@ end
 
 local function applyNiri(row)
   local name = tostring(row.name or "")
-  if name == "" then return end
+  if name == "" then return false end
   if row.disabled then
-    pcall(function() niri.output(name, "off", function() end) end)
-    return
+    return (pcall(function() niri.output(name, "off", function() end) end))
   end
-  pcall(function() niri.output(name, "on", function() end) end)
+  local ok = pcall(function() niri.output(name, "on", function() end) end)
   local sc = tonumber(row.scale) or 1
   pcall(function() niri.output(name, { scale = sc }, function() end) end)
   local mode = compactMode(row.mode or "")
@@ -394,49 +565,163 @@ local function applyNiri(row)
   local x = math.floor((tonumber(row.x) or 0) + 0.5)
   local y = math.floor((tonumber(row.y) or 0) + 0.5)
   pcall(function() niri.output(name, { position = { x = x, y = y } }, function() end) end)
+  return ok
 end
 
-local function applyHypr(row)
+local function hyprUsesLua()
+  local ok, comp = pcall(require, "compositor")
+  if ok and comp and type(comp.hyprLua) == "function" then
+    local ok2, v = pcall(comp.hyprLua)
+    if ok2 then return v == true end
+  end
+  local ok3, v = pcall(function() return hypr.lua == true end)
+  return ok3 and v == true
+end
+
+local function hyprMonitorLua(row)
+  local name = luaStr(tostring(row.name or ""):gsub('"', ""))
+  local mode = compactMode(row.mode or "")
+  if mode == "" then mode = "preferred" end
+  local x = math.floor((tonumber(row.x) or 0) + 0.5)
+  local y = math.floor((tonumber(row.y) or 0) + 0.5)
+  local sc = tonumber(row.scale) or 1
+  local off = row.disabled == true and "true" or "false"
+  return 'hl.monitor({ output = "' .. name .. '", mode = "' .. luaStr(mode)
+    .. '", position = "' .. tostring(x) .. "x" .. tostring(y)
+    .. '", scale = ' .. numText(sc) .. ', disabled = ' .. off .. " })"
+end
+
+local function applyHyprLegacy(row)
   local name = tostring(row.name or "")
-  if name == "" then return end
+  if name == "" then return false end
   if row.disabled then
-    pcall(function() hypr.dispatch("monitor " .. name .. ",disable") end)
-    return
+    return (pcall(function() hypr.dispatch("monitor " .. name .. ",disable") end))
   end
   local mode = compactMode(row.mode or "")
   if mode == "" then mode = "preferred" end
   local x = math.floor((tonumber(row.x) or 0) + 0.5)
   local y = math.floor((tonumber(row.y) or 0) + 0.5)
   local sc = tonumber(row.scale) or 1
-  pcall(function()
+  return (pcall(function()
     hypr.dispatch("monitor " .. name .. "," .. mode .. "," .. tostring(x) .. "x" .. tostring(y) .. "," .. numText(sc))
-  end)
+  end))
+end
+
+local function applyHyprRows(rows)
+  local changed = {}
+  for _, row in ipairs(rows) do
+    local name = tostring(row.name or "")
+    if name ~= "" then
+      local sig = rowSignature(row)
+      if appliedRows[name] ~= sig then
+        changed[#changed + 1] = { row = row, sig = sig, name = name }
+      end
+    end
+  end
+  if #changed == 0 then return end
+  if hyprUsesLua() then
+    local parts = {}
+    for _, c in ipairs(changed) do parts[#parts + 1] = hyprMonitorLua(c.row) end
+    local ok = pcall(exec, { "hyprctl", "eval", table.concat(parts, "\n") .. "\n" })
+    if ok then
+      for _, c in ipairs(changed) do appliedRows[c.name] = c.sig end
+    end
+  else
+    for _, c in ipairs(changed) do
+      if applyHyprLegacy(c.row) then appliedRows[c.name] = c.sig end
+    end
+  end
+end
+
+local function orderedRows(rows)
+  local out = {}
+  for _, r in ipairs(rows or {}) do
+    if type(r) == "table" and r.name and tostring(r.name) ~= "" and not r.disabled then
+      out[#out + 1] = r
+    end
+  end
+  for _, r in ipairs(rows or {}) do
+    if type(r) == "table" and r.name and tostring(r.name) ~= "" and r.disabled then
+      out[#out + 1] = r
+    end
+  end
+  return out
+end
+
+local function applyRowsInternal(rows)
+  local list = orderedRows(rows)
+  if #list == 0 then return end
+  local k = kind()
+  if k == "niri" then
+    for _, row in ipairs(list) do
+      local name = tostring(row.name or "")
+      local sig = rowSignature(row)
+      if appliedRows[name] ~= sig then
+        if applyNiri(row) then appliedRows[name] = sig end
+      end
+    end
+  elseif k == "hyprland" then
+    applyHyprRows(list)
+  end
 end
 
 function Screens.applyRow(row)
   if not row or not row.name or row.name == "" then return end
-  local k = kind()
-  if k == "niri" then
-    applyNiri(row)
-  elseif k == "hyprland" then
-    applyHypr(row)
-  end
+  applyRowsInternal { row }
 end
 
 function Screens.applyRows(rows)
-  for _, row in ipairs(rows or {}) do Screens.applyRow(row) end
+  applyRowsInternal(rows)
 end
 
-local function kdlStr(s)
-  local t = tostring(s or "")
-  t = t:gsub("\\", "\\\\"):gsub('"', '\\"'):gsub("[\r\n]", " ")
-  return t
-end
-
-local function luaStr(s)
-  local t = tostring(s or "")
-  t = t:gsub("\\", "\\\\"):gsub('"', '\\"'):gsub("[\r\n]", " ")
-  return t
+function Screens.ensureLit()
+  local rows = C.list or {}
+  if #rows == 0 then
+    fallbackTries = 0
+    return
+  end
+  if litCount(rows) > 0 then
+    fallbackTries = 0
+    return
+  end
+  if fallbackTries >= 3 then return end
+  local internal = internalOf(rows)
+  if not internal then return end
+  if type(pinnedRows) ~= "table" or #pinnedRows == 0 then pinnedRows = cloneRows(rows) end
+  local keep = internalIntent
+  local nextRows = {}
+  local row = nil
+  for _, r in ipairs(rows) do
+    local nr = cloneRow(r)
+    if nr.name == internal.name then
+      nr.disabled = false
+      nr.x, nr.y = 0, 0
+      if keep and keep.name == nr.name then
+        if keep.mode and keep.mode ~= "" then
+          local modes = nr.modes or {}
+          local allowed = #modes == 0
+          if not allowed then
+            for _, md in ipairs(modes) do
+              if compactMode(md) == compactMode(keep.mode) then
+                allowed = true
+                break
+              end
+            end
+          end
+          if allowed then nr.mode = keep.mode end
+        end
+        local sc = tonumber(keep.scale)
+        if sc and sc > 0 then nr.scale = sc end
+      end
+      row = nr
+    end
+    nextRows[#nextRows + 1] = nr
+  end
+  if not row then return end
+  fallbackTries = fallbackTries + 1
+  fallbackActive = true
+  C.list = nextRows
+  Screens.applyRow(row)
 end
 
 local function persistNiri(rows)
@@ -494,9 +779,13 @@ function Screens.setScale(v)
   if not cur then return end
   local row = cloneRow(cur)
   row.scale = snapScale(v)
+  if math.abs((tonumber(cur.scale) or 1) - row.scale) < 0.001 then return cur end
   patchRow(row)
-  Screens.applyRow(row)
+  fallbackActive = false
+  fallbackTries = 0
+  rememberInternalIntent(C.list)
   Screens.persistRows(C.list)
+  Screens.applyRow(row)
   return row
 end
 
@@ -505,33 +794,14 @@ function Screens.setMode(mode)
   if not cur then return end
   local row = cloneRow(cur)
   row.mode = compactMode(mode)
+  if compactMode(cur.mode or "") == row.mode then return cur end
   patchRow(row)
-  Screens.applyRow(row)
+  fallbackActive = false
+  fallbackTries = 0
+  rememberInternalIntent(C.list)
   Screens.persistRows(C.list)
+  Screens.applyRow(row)
   return row
-end
-
-local function internalOf(rows)
-  for _, r in ipairs(rows or {}) do
-    local n = tostring(r.name or "")
-    if n:sub(1, 3) == "eDP" or n:sub(1, 4) == "LVDS" then return r end
-  end
-  return (rows and rows[1]) or nil
-end
-
-local function externalOf(rows, internal)
-  if not internal then return nil end
-  for _, r in ipairs(rows or {}) do
-    if r.name ~= internal.name then return r end
-  end
-  return nil
-end
-
-local function rowWidth(row)
-  local w = tonumber(row and row.width) or 0
-  if w > 0 then return w end
-  local mw = tostring((row and row.mode) or ""):match("^(%d+)x")
-  return tonumber(mw) or 1920
 end
 
 function Screens.deskKind()
@@ -589,8 +859,12 @@ function Screens.setDesk(deskKindName)
     return
   end
   C.list = rows
+  fallbackActive = false
+  fallbackTries = 0
+  pinnedRows = cloneRows(rows)
+  rememberInternalIntent(rows)
   Screens.persistRows(rows)
-  for _, r in ipairs(rows) do Screens.applyRow(r) end
+  Screens.applyRows(rows)
 end
 
 function Screens.screenNote()
@@ -697,9 +971,12 @@ function Screens.nightIsNow()
   return cur >= nm or cur < dm
 end
 
-local function setNiriTemperature(k)
-  if env.TANJUN_TEST == "1" then return end
-  local n = math.max(1000, math.min(20000, math.floor((tonumber(k) or 6500) + 0.5)))
+local function runNiriGamma(k)
+  local n = k
+  -- One daemon call at a time. A burst (boot, config load, slider commit, the
+  -- 30 s schedule) used to race, and the slowest busctl won. Requests made
+  -- while one runs fold into a single follow-up with the latest value.
+  niriGammaBusy = n
   -- The well-known name can be missing while the daemon starts or on
   -- dbus-broker; fall back to the connection's unique name like Tanjun did.
   local script =
@@ -710,7 +987,21 @@ local function setNiriTemperature(k)
     .. "for i in 1 2 3 4 5 6 7 8; do "
     .. "u=$(busctl --user list 2>/dev/null | awk '$1 ~ /^:/ && $3 ~ /^wl-gammarelay/ {print $1; exit}'); "
     .. "[ -n \"$u\" ] && set_t \"$u\" && exit 0; sleep 0.25; done"
-  pcall(exec, { "sh", "-c", script })
+  local ok = pcall(exec, { "sh", "-c", script }, function()
+    local ran = niriGammaBusy
+    niriGammaBusy = nil
+    if niriGammaWant ~= nil and niriGammaWant ~= ran then
+      runNiriGamma(niriGammaWant)
+    end
+  end)
+  if not ok then niriGammaBusy = nil end
+end
+
+local function setNiriTemperature(k)
+  if env.TANJUN_TEST == "1" then return end
+  local n = math.max(1000, math.min(20000, math.floor((tonumber(k) or 6500) + 0.5)))
+  niriGammaWant = n
+  if niriGammaBusy == nil then runNiriGamma(n) end
 end
 
 local function hyprGamma(cmd)
@@ -915,14 +1206,39 @@ function Screens.normalizeConfig()
   end
 end
 
+local function rawConfigScreens()
+  if type(__read) ~= "function" then return nil end
+  local path = Config.paths and Config.paths.configFile
+  if not path or path == "" then return nil end
+  local okr, text = pcall(__read, path)
+  if not okr then return nil end
+  if not text or #text == 0 then return {} end
+  local okj, decoded = pcall(json.decode, text)
+  if not okj or type(decoded) ~= "table" then return nil end
+  local sc = decoded.screens
+  if type(sc) == "table" then return sc end
+  return {}
+end
+
 local function ingestSunset()
   if type(__read) ~= "function" then return end
   local text = __read(sunsetPath)
   if not text or #text == 0 then return end
   local s = screensCfg()
+  local raw = rawConfigScreens()
   local nightAt, dayAt = tostring(s.nightAt or ""), tostring(s.dayAt or "")
   local rawTemp = tonumber(s.nightTemp) or 0
-  if nightAt ~= "" and dayAt ~= "" and rawTemp > 0 then return end
+  local hasNight, hasDay, hasTemp
+  if raw ~= nil then
+    hasNight = tostring(raw.nightAt or "") ~= ""
+    hasDay = tostring(raw.dayAt or "") ~= ""
+    hasTemp = (tonumber(raw.nightTemp) or 0) > 0
+  else
+    hasNight = nightAt ~= ""
+    hasDay = dayAt ~= ""
+    hasTemp = rawTemp > 0
+  end
+  if hasNight and hasDay and hasTemp then return end
   local day, night, temp = "", "", 0
   for block in text:gmatch("profile%s*{([^}]*)}") do
     local tm = block:match("time%s*=%s*(%d%d?:%d%d)")
@@ -937,9 +1253,9 @@ local function ingestSunset()
     end
   end
   local patch = {}
-  if dayAt == "" and day ~= "" then patch.dayAt = day end
-  if nightAt == "" and night ~= "" then patch.nightAt = night end
-  if rawTemp <= 0 and temp >= 1000 then patch.nightTemp = clampKelvin(temp) end
+  if not hasDay and day ~= "" then patch.dayAt = day end
+  if not hasNight and night ~= "" then patch.nightAt = night end
+  if not hasTemp and temp >= 1000 then patch.nightTemp = clampKelvin(temp) end
   if next(patch) ~= nil then Config.update("screens", patch) end
 end
 
@@ -977,6 +1293,38 @@ watch(function() return Config.C.screens end, function()
   settle = timer(150, function()
     settle = nil
     if kind() == "niri" then applySchedule(false) end
+  end)
+end)
+
+local function scheduleRefresh(resetTries)
+  if resetTries then fallbackTries = 0 end
+  if refreshSoon then refreshSoon:stop(); refreshSoon = nil end
+  refreshSoon = timer(180, function()
+    refreshSoon = nil
+    pcall(Screens.refresh)
+  end)
+end
+
+local function monitorListSig()
+  local ok, list = pcall(function() return monitors.list end)
+  if not ok or type(list) ~= "table" then return "" end
+  local parts = {}
+  for i, m in ipairs(list) do parts[i] = tostring(m.name or "") end
+  return table.concat(parts, ",")
+end
+
+local lastMonitorSig = monitorListSig()
+pcall(function()
+  watch(function() return monitors.list end, function()
+    local sig = monitorListSig()
+    local changed = sig ~= lastMonitorSig
+    lastMonitorSig = sig
+    scheduleRefresh(changed)
+  end)
+end)
+pcall(function()
+  watch(function() return wm.monitors end, function()
+    scheduleRefresh(false)
   end)
 end)
 

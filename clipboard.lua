@@ -245,6 +245,7 @@ overlay {
       animate = Motion.panel,
       ease = Motion.enterEase,
       enter = { opacity = 0, y = Motion.panelY },
+      exit = { opacity = 0, y = Motion.panelY },
       on_click = function() end,
       body,
     }
@@ -252,11 +253,8 @@ overlay {
       w_frac = 1,
       h_frac = 1,
       align = "center",
-      bg = Theme.alpha(c.bg, 0.55),
+      bg = "transparent",
       on_click = function() Ui.closeMenus() end,
-      animate = Motion.peek,
-      ease = Motion.enterEase,
-      enter = { opacity = 0 },
       card,
     }
   end,

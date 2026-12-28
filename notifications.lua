@@ -5,6 +5,8 @@ local Ui = require("state")
 
 local S = state { toasts = {}, seen = {} }
 local timers = {}
+-- Tanjun's Notifs.qml kept at most 24 tracked notifications.
+local KEEP = 24
 
 local function read(mod, key)
   local v = mod[key]
@@ -140,6 +142,19 @@ local function pushToast(n)
   armTimer(n)
 end
 
+local function trimTracked()
+  local list = notifications.list or {}
+  local extra = #list - KEEP
+  if extra <= 0 then return end
+  local drop = {}
+  -- notifications.list is newest first, so the oldest ones are at the end.
+  for i = #list, KEEP + 1, -1 do
+    local n = list[i]
+    if n and n.id ~= nil then drop[#drop + 1] = n.id end
+  end
+  for _, id in ipairs(drop) do notifications.dismiss(id) end
+end
+
 local function onUpdated(n)
   local list = {}
   local found = false
@@ -166,6 +181,7 @@ notifications.support { "inline-reply", "action-icons", "body-hyperlinks" }
 
 notifications.on("added", function(n)
   if not n or n.id == nil then return end
+  trimTracked()
   if Ui.dnd or Ui.popout == "notify" then
     markSeen(n.id)
     return
@@ -182,6 +198,8 @@ notifications.on("closed", function(id)
   removeToast(id)
   unmarkSeen(id)
 end)
+
+trimTracked()
 
 watch(function() return Ui.popout end, function(now)
   if now == "notify" then
@@ -297,17 +315,19 @@ local function toastCard(n, c)
   return stack(card)
 end
 
--- The reserved bar is already outside the overlay window, so this gap is from its edge.
+-- The layer surface itself is moved clear of a reserved bar, so the gap from
+-- its edge is the same 8px whichever edge the bar is on.
 toast_stack {
   name = "toasts",
   each = "monitor",
   anchor = { "top", "right" },
-  margin = { top = 8, right = 8 },
+  margin = { top = 8, right = 8, bottom = 8, left = 8 },
   width = 320,
   gap = 6,
   layer = "overlay",
   keyboard = "on_demand",
   namespace = "tanjun-toast",
+  -- Enter/leave opacity and x use Motion.fast; slide comes from Motion.toastX.
   ms = Motion.fast or 140,
   slide = Motion.toastX or 32,
   visible = function(monitor)

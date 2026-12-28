@@ -50,6 +50,7 @@ local M = { vpn = vpn }
 local traySel = state { id = "", monitor = "", name = "" }
 local cal = state { year = 1970, month = 1 }
 local pw = state { path = "", name = "", value = "" }
+local popSel = state { audio = 0, network = 0 }
 
 local WEEKDAYS = { "Mo", "Tu", "We", "Th", "Fr", "Sa", "Su" }
 local MONTHS = {
@@ -145,6 +146,8 @@ watch(function() return Ui.popout end, function(p)
   if p ~= "tray" then clear_tray() end
   if p ~= "network" then clear_pw() end
   if p == "clock" then sync_calendar() end
+  if p == "audio" then popSel.audio = 0 end
+  if p == "network" then popSel.network = 0 end
   if p == "network" and network.available and network.enabled and not network.busy then
     network.scan()
   end
@@ -155,7 +158,40 @@ end)
 
 ---------------------------------------------------------------- helpers
 
-local function card(name, children)
+local PopAnim = state { opening = false }
+local openTimer
+
+local function stop_timer(t)
+  if t then t:stop() end
+  return nil
+end
+
+local function open_duration()
+  return math.max(1, math.floor((tonumber(Motion.slow) or 380) * 1.6 + 0.5))
+end
+
+watch(function() return Ui.popout end, function(p)
+  openTimer = stop_timer(openTimer)
+  if p ~= nil and p ~= "" then
+    PopAnim.opening = true
+    openTimer = timer(open_duration() + 40, function()
+      openTimer = nil
+      PopAnim.opening = false
+    end)
+  else
+    PopAnim.opening = false
+  end
+end)
+
+local function attach_corners(edge)
+  if edge == "bottom" then return "top" end
+  if edge == "left" then return "right" end
+  if edge == "right" then return "left" end
+  return "bottom"
+end
+
+local function card(name, children, opts)
+  opts = opts or {}
   local c = Theme.colors()
   local edge = Theme.barEdge()
   local dist = tonumber(Motion.popY) or 10
@@ -169,18 +205,29 @@ local function card(name, children)
   else
     enter.y = -dist
   end
+  local glass = Theme.glass()
+  local chrome = Theme.attachBorderWidth() > 0
   local box = col {
+    key = "pop-card-" .. tostring(name),
+    w_frac = 1,
     pad = 12,
-    gap = 10,
-    bg = Theme.glass() and Theme.glassSurface() or c.bg,
-    border = Theme.attachBorder(),
-    border_width = 1,
+    gap = opts.gap or 10,
+    bg = glass and Theme.glassSurface() or c.bg,
     radius = Theme.radius,
-    blur = Theme.glass(),
-    animate = Motion.fast,
-    ease = Motion.enterEase,
+    corners = attach_corners(edge),
+    blur = glass,
+    animate = PopAnim.opening and open_duration() or Motion.fast,
+    ease = Motion.easeOut,
     enter = enter,
-    exit = { opacity = 0 },
+    exit = enter,
+  }
+  for i = 1, #children do
+    if children[i] ~= nil then box[#box + 1] = children[i] end
+  end
+  local root = stack {
+    key = "pop-root-" .. tostring(name),
+    align = "stretch",
+    valign = "stretch",
     on_hover = function(inside)
       if inside then
         Ui.hoverCard = name
@@ -188,11 +235,30 @@ local function card(name, children)
         Ui.hoverCard = ""
       end
     end,
+    box,
   }
-  for i = 1, #children do
-    if children[i] ~= nil then box[#box + 1] = children[i] end
+  if chrome then
+    local border = Theme.attachBorder()
+    local vertical = edge == "left" or edge == "right"
+    if vertical then
+      root[#root + 1] = row { key = "pop-line-top", h = 1, w_frac = 1, valign = "start", bg = border }
+      root[#root + 1] = row { key = "pop-line-bottom", h = 1, w_frac = 1, valign = "end", bg = border }
+      if edge == "left" then
+        root[#root + 1] = col { key = "pop-line-free", w = 1, h_frac = 1, align_self = "end", bg = border }
+      else
+        root[#root + 1] = col { key = "pop-line-free", w = 1, h_frac = 1, align_self = "start", bg = border }
+      end
+    else
+      root[#root + 1] = col { key = "pop-line-left", w = 1, h_frac = 1, align_self = "start", bg = border }
+      root[#root + 1] = col { key = "pop-line-right", w = 1, h_frac = 1, align_self = "end", bg = border }
+      if edge == "bottom" then
+        root[#root + 1] = row { key = "pop-line-free", h = 1, w_frac = 1, valign = "start", bg = border }
+      else
+        root[#root + 1] = row { key = "pop-line-free", h = 1, w_frac = 1, valign = "end", bg = border }
+      end
+    end
   end
-  return box
+  return root
 end
 
 local function head(title, status, extras, c)
@@ -443,7 +509,7 @@ local function calendar_view(monitor, c)
       local today = tonumber(now.year) == year and tonumber(now.month) == month and tonumber(now.day) == day
       local cell = row { key = "cal-" .. tostring(day), h = 28, align = "center", justify = "center" }
       if today then
-        local mark = row { w = 24, h = 24, radius = 12, bg = c.accent, align = "center", justify = "center" }
+        local mark = row { w = 24, h = 24, radius = Theme.radius, bg = c.accent, align = "center", justify = "center" }
         mark[#mark + 1] = text { tostring(day), size = 11, weight = 600, color = c.bg, text_align = "center", tnum = true }
         cell[#cell + 1] = mark
       else
@@ -462,7 +528,7 @@ local function calendar_width()
   local n = 1
   local ok, z = pcall(function() return Clock.zones() end)
   if ok and type(z) == "table" and #z > 0 then n = #z end
-  return math.max(300, 24 + n * 110 + math.max(n - 1, 0) * 16)
+  return math.max(300, 24 + n * 120)
 end
 
 ---------------------------------------------------------------- audio
@@ -494,6 +560,35 @@ local function stream_name(n)
   return "app"
 end
 
+local function audio_nodes(kind)
+  local out = {}
+  for _, n in ipairs(audio.nodes or {}) do
+    if n.kind == kind and n.available ~= false and n.removed ~= true then out[#out + 1] = n end
+  end
+  return out
+end
+
+local function audio_picks()
+  local out = {}
+  for _, n in ipairs(audio_nodes("sink")) do out[#out + 1] = { kind = "sink", node = n } end
+  for _, n in ipairs(audio_nodes("source")) do out[#out + 1] = { kind = "source", node = n } end
+  return out
+end
+
+local function audio_step(delta)
+  local picks = audio_picks()
+  if #picks == 0 then return end
+  popSel.audio = ((tonumber(popSel.audio) or 0) + delta) % #picks
+  if popSel.audio < 0 then popSel.audio = popSel.audio + #picks end
+end
+
+local function audio_pick()
+  local picks = audio_picks()
+  local it = picks[(tonumber(popSel.audio) or 0) + 1]
+  if not it then return end
+  if it.kind == "sink" then audio.set_default(it.node.id) else audio.set_default(it.node.id) end
+end
+
 local function audio_pop(monitor, c)
   if not audio.available then
     return card("audio", {
@@ -521,19 +616,14 @@ local function audio_pop(monitor, c)
     on_change = function(v) audio.set_volume(v) end,
   }
 
-  local sinks, sources, streams = {}, {}, {}
-  for _, n in ipairs(audio.nodes or {}) do
-    if n.kind == "sink" then sinks[#sinks + 1] = n
-    elseif n.kind == "source" then sources[#sources + 1] = n
-    elseif n.kind == "stream" then streams[#streams + 1] = n end
-  end
-
+  local sinks, sources, streams = audio_nodes("sink"), audio_nodes("source"), audio_nodes("stream")
+  local selected = tonumber(popSel.audio) or 0
   for i, n in ipairs(sinks) do
     content[#content + 1] = pop_row {
       key = "sink-" .. tostring(n.id or i),
       icon = device_icon(n),
       label = device_name(n),
-      active = audio.sink == n.id,
+      active = audio.sink == n.id or (i - 1) == selected,
       clickable = true,
       on_click = function() audio.set_default(n.id) end,
     }
@@ -554,7 +644,7 @@ local function audio_pop(monitor, c)
         key = "source-" .. tostring(n.id or i),
         icon = device_icon(n),
         label = device_name(n),
-        active = audio.source == n.id,
+        active = audio.source == n.id or (#sinks + i - 1) == selected,
         clickable = true,
         on_click = function() audio.set_default(n.id) end,
       }
@@ -716,6 +806,8 @@ local function network_pop(monitor, c)
   end
 
   local nets = network.networks or {}
+  local selected = tonumber(popSel.network) or 0
+  if #nets > 0 then selected = selected % #nets end
   if network.available and network.enabled and #nets > 0 then
     for i, n in ipairs(nets) do
       local name = (n.name ~= nil and tostring(n.name) ~= "") and tostring(n.name) or "hidden"
@@ -730,7 +822,7 @@ local function network_pop(monitor, c)
         key = "net-" .. tostring(n.path or i),
         icon = signal_icon(n.strength),
         label = name,
-        active = n.connected == true,
+        active = n.connected == true or (i - 1) == selected,
         clickable = true,
         trailing = trailing,
         on_click = function() pick_network(n) end,
@@ -953,7 +1045,7 @@ local function stats_pop(monitor, c)
       tracking = 1,
     }
   end
-  return card("stats", children)
+  return card("stats", children, { gap = 12 })
 end
 
 ---------------------------------------------------------------- tray
@@ -983,6 +1075,7 @@ local function tray_pop(monitor, c)
   local title = label_of(raw_title)
   local children = {}
   children[#children + 1] = head(title ~= "" and title or "TRAY", nil, nil, c)
+  children[#children + 1] = row { h = 6 }
   local menu = id ~= "" and tray.menus[id] or nil
   local entries = type(menu) == "table" and menu.children or {}
   local inner = col { gap = 2 }
@@ -1042,10 +1135,28 @@ local function tray_pop(monitor, c)
     inner[#inner + 1] = box
   end
   children[#children + 1] = scroll { max_h = 416, inner }
-  return card("tray", children)
+  return card("tray", children, { gap = 2 })
 end
 
 ---------------------------------------------------------------- popup declarations
+
+local popup_specs = {}
+
+local function popup_side_for(edge)
+  if edge == "bottom" then return "top" end
+  if edge == "left" then return "right" end
+  if edge == "right" then return "left" end
+  return "bottom"
+end
+
+local function apply_popup_edge(edge)
+  for _, row in ipairs(popup_specs) do
+    row.spec.side = popup_side_for(edge)
+    if row.end_align then
+      row.spec.align = (edge == "left" or edge == "right") and "center" or "end"
+    end
+  end
+end
 
 local function declare_popup(name, spec)
   spec.name = name
@@ -1053,13 +1164,20 @@ local function declare_popup(name, spec)
   spec.each = "monitor"
   spec.namespace = "tanjun-pop"
   spec.keyboard = true
-  spec.offset = spec.offset or 6
+  spec.offset = 0
+  local row = { spec = spec, end_align = spec.align == "end" }
+  popup_specs[#popup_specs + 1] = row
+  apply_popup_edge(Theme.barEdge())
   spec.visible = spec.visible or function(monitor)
     return Ui.popout == name and Ui.popoutMonitor == monitor.name
   end
   spec.on_close = spec.on_close or close_popup
   return popup(spec)
 end
+
+watch(function() return Theme.barEdge() end, function(edge)
+  apply_popup_edge(edge)
+end)
 
 declare_popup("clock", {
   anchor_to = "clock",
@@ -1074,6 +1192,12 @@ declare_popup("audio", {
   anchor_to = "audio",
   align = "end",
   width = 300,
+  on_key = function(key)
+    if key == "Escape" then close_popup()
+    elseif key == "Down" or key == "j" then audio_step(1)
+    elseif key == "Up" or key == "k" then audio_step(-1)
+    elseif key == "Return" or key == "KP_Enter" or key == "space" then audio_pick() end
+  end,
   view = function(monitor)
     return audio_pop(monitor, Theme.colors())
   end,
@@ -1083,6 +1207,22 @@ declare_popup("network", {
   anchor_to = "network",
   align = "end",
   width = 290,
+  on_key = function(key)
+    if key == "Escape" then close_popup()
+    elseif pw.path ~= "" then return
+    else
+      local nets = network.networks or {}
+      if #nets == 0 then return end
+      if key == "Down" or key == "j" then
+        popSel.network = ((tonumber(popSel.network) or 0) + 1) % #nets
+      elseif key == "Up" or key == "k" then
+        popSel.network = ((tonumber(popSel.network) or 0) - 1 + #nets) % #nets
+      elseif key == "Return" or key == "KP_Enter" or key == "space" then
+        local n = nets[((tonumber(popSel.network) or 0) % #nets) + 1]
+        if n then pick_network(n) end
+      end
+    end
+  end,
   view = function(monitor)
     return network_pop(monitor, Theme.colors())
   end,

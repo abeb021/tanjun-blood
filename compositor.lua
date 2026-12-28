@@ -7,6 +7,7 @@ local C = state {
 
 local hasNiri = env.NIRI_SOCKET ~= nil and env.NIRI_SOCKET ~= ""
 local started = false
+local hyprStarted = false
 local niriDebounce = nil
 
 local Compositor = { C = C }
@@ -30,6 +31,15 @@ local function activeKind()
   local k = wm.kind
   if k and k ~= "" then return k end
   return envKind()
+end
+
+local function hyprUsesLua()
+  local ok, v = pcall(function() return hypr.lua == true end)
+  return ok and v == true
+end
+
+function Compositor.hyprLua()
+  return hyprUsesLua()
 end
 
 function Compositor.kind()
@@ -143,7 +153,11 @@ function Compositor.activateWorkspace(index)
   if k == "niri" then
     niri.action("FocusWorkspace", { reference = { Index = n } })
   elseif k == "hyprland" then
-    hypr.dispatch("workspace " .. tostring(n))
+    if hyprUsesLua() then
+      hypr.dispatch("hl.dsp.focus({ workspace = " .. tostring(n) .. " })")
+    else
+      hypr.dispatch("workspace " .. tostring(n))
+    end
   elseif k == "sway" then
     sway.command("workspace " .. tostring(n))
   elseif k == "wayland" then
@@ -158,7 +172,11 @@ function Compositor.moveToWorkspace(index)
   if k == "niri" then
     niri.action("MoveWindowToWorkspace", { reference = { Index = n } })
   elseif k == "hyprland" then
-    hypr.dispatch("movetoworkspace " .. tostring(n))
+    if hyprUsesLua() then
+      hypr.dispatch("hl.dsp.window.move({ workspace = " .. tostring(n) .. " })")
+    else
+      hypr.dispatch("movetoworkspace " .. tostring(n))
+    end
   elseif k == "sway" then
     sway.command("move container to workspace " .. tostring(n))
   end
@@ -173,9 +191,12 @@ function Compositor.cycleWorkspace(delta)
   if k == "niri" then
     niri.action(dir > 0 and "FocusWorkspaceUp" or "FocusWorkspaceDown")
   elseif k == "hyprland" then
-    local cur = Compositor.focusedWorkspaceId()
-    local nextIndex = math.max(1, (tonumber(cur) or 0) + dir)
-    hypr.dispatch("workspace " .. tostring(nextIndex))
+    local sel = d > 0 and "e-1" or "e+1"
+    if hyprUsesLua() then
+      hypr.dispatch('hl.dsp.focus({ workspace = "' .. sel .. '" })')
+    else
+      hypr.dispatch("workspace " .. sel)
+    end
   elseif k == "sway" then
     sway.command(dir > 0 and "workspace next" or "workspace prev")
   end
@@ -215,7 +236,11 @@ function Compositor.exitSession()
   if k == "niri" then
     niri.action("Quit", { skip_confirmation = true })
   elseif k == "hyprland" then
-    hypr.dispatch("exit")
+    if hyprUsesLua() then
+      hypr.dispatch("hl.dsp.exit()")
+    else
+      hypr.dispatch("exit")
+    end
   elseif k == "sway" then
     sway.command("exit")
   end
@@ -410,6 +435,11 @@ local function refreshNiriSoon()
 end
 
 function Compositor.start()
+  if not hyprStarted and activeKind() == "hyprland" then
+    hyprStarted = true
+    -- Reading hypr.lua only works once the service has answered j/status.
+    pcall(function() hypr.keep() end)
+  end
   if started or not hasNiri then return end
   started = true
   pcall(function()

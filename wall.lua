@@ -25,18 +25,44 @@ local function decodeOut(out)
   return nil
 end
 
+local function noteError(err, code)
+  local s = type(err) == "string" and err:match("^%s*(.-)%s*$") or ""
+  if s ~= "" then
+    print("tanjun-paint: " .. s)
+  elseif code and code ~= 0 then
+    print("tanjun-paint: exited with code " .. tostring(code))
+  end
+end
+
+local ensuredDirs = {}
+local function ensureDir(dir)
+  if type(dir) ~= "string" or dir == "" or ensuredDirs[dir] then return end
+  ensuredDirs[dir] = true
+  if type(exec) == "function" then
+    pcall(exec, { "mkdir", "-p", dir })
+  end
+end
+Wall.ensureWallDir = function() ensureDir(Wall.wallDir) end
+
 local function run(args, cb)
   local cmd = { "python3", scriptPath }
   for _, a in ipairs(args or {}) do cmd[#cmd + 1] = tostring(a) end
   pcall(exec, cmd, function(out, code, err)
+    noteError(err, code)
     if cb then cb(out, code, err) end
   end)
+end
+
+local function decodePercent(s)
+  return (s:gsub("%%(%x%x)", function(hex)
+    return string.char(tonumber(hex, 16))
+  end))
 end
 
 local function urlPath(raw)
   local s = tostring(raw or "")
   if s:sub(1, 7) == "file://" then
-    s = s:sub(8)
+    s = decodePercent(s:sub(8))
     if s:sub(1, 9) == "localhost" then s = s:sub(10) end
   end
   return s
@@ -62,6 +88,7 @@ local function mediaToTheme(out)
 end
 
 function Wall.sample()
+  ensureDir(Wall.wallDir)
   run({ "sample" }, function(out)
     local d = decodeOut(out)
     if d and d.accent then
@@ -74,6 +101,7 @@ end
 function Wall.setWallpaper(path)
   local p = urlPath(path)
   if p == "" then return end
+  ensureDir(Wall.wallDir)
   local sample = true
   local thcfg = Config.C.theme
   if thcfg ~= nil and thcfg.sampleWall == false then sample = false end
@@ -115,6 +143,7 @@ function Wall.paint(kindArg, nameArg)
     return
   end
   if n == "" then return end
+  ensureDir(Wall.wallDir)
   run({ k, n }, function(out)
     local d = decodeOut(out)
     if not d or next(d) == nil then return end
@@ -146,11 +175,22 @@ function Wall.listDir(folder, cb)
     if cb then pcall(cb, {}) end
     return
   end
-  local cmd = {
-    "find", folder, "-mindepth", "1", "-maxdepth", "1",
-    "-printf", "%y\t%f\t%p\n",
-  }
-  pcall(exec, cmd, function(out, code)
+  local cmd
+  if folder == Wall.wallDir then
+    ensureDir(folder)
+    cmd = {
+      "sh", "-c",
+      'mkdir -p "$1" && find "$1" -mindepth 1 -maxdepth 1 -printf "%y\\t%f\\t%p\\n"',
+      "sh", folder,
+    }
+  else
+    cmd = {
+      "find", folder, "-mindepth", "1", "-maxdepth", "1",
+      "-printf", "%y\t%f\t%p\n",
+    }
+  end
+  pcall(exec, cmd, function(out, code, err)
+    noteError(err, code)
     local list = {}
     if out and out ~= "" then
       local videos = { mp4 = true, webm = true, mkv = true, mov = true, m4v = true }
@@ -198,5 +238,8 @@ function Wall.wall()
   end
   return ""
 end
+
+-- Make sure the default picks folder exists when the shell starts.
+ensureDir(Wall.wallDir)
 
 return Wall

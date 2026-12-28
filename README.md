@@ -30,18 +30,20 @@ and compositor integration that run on top of it.
 - A Wayland session running **niri** or **Hyprland**.
 - Common runtime tools: `bash`, `python3`, `cliphist`, `wl-clipboard`,
   `brightnessctl`, `playerctl`, `libnotify` (`notify-send`), `matugen`
-  (for **From wall**), `fontconfig` (`fc-cache`), and `wl-clipboard` for
-  clipboard history. `qalc` is optional; `tanjun-calc.sh` falls back to
-  Python. `kitty`, `yazi`, `ffmpeg` (video thumbnails) and `mpvpaper`
-  (video wallpapers) are optional.
+  (for **From wall**), `curl` (weather), `fontconfig` (`fc-cache`), `bluez`
+  (Bluetooth), `ffmpeg` (video wallpapers/thumbnails), `mpvpaper` (video
+  wallpapers), `kitty` and `yazi` (terminal and files), and the fonts
+  `JetBrains Mono`, `Noto Sans CJK JP` and `Symbols Nerd Font`. `qalc` is
+  optional; `tanjun-calc.sh` falls back to Python.
 - Compositor helpers: niri uses `swaybg`, `wl-gammarelay-rs` and
   `xwayland-satellite`; Hyprland uses `hyprpaper`, `hyprsunset` and
   `hyprshot`.
 - For the optional screen lock, `libpam` must be present (the Nix package puts
   it on the binary's RUNPATH). See [Lock](#lock) below.
 
-`scripts/setup.sh` links files and writes config stubs; it does not install
-packages or start/stop any process.
+`scripts/setup.sh` links files and writes config stubs; it does not start or
+stop any process. On Arch it installs missing runtime tools and fonts with
+`pacman`; other distributions only link files.
 
 ## Run directly
 
@@ -84,9 +86,13 @@ The script:
   (it runs `bloodshell run` with the linked checkout);
 - installs `Tanjun Seal` to `${XDG_DATA_HOME:-$HOME/.local/share}/fonts/` and
   refreshes the font cache when `fc-cache` is available;
-- updates `~/.config/tanjun/state.json` when missing and installs
-  `password.conf` / `fingerprint.conf` privately into `~/.config/tanjun/pam`
-  with `scripts/tanjun-pam.py` (refusing unsafe modes or symlinks);
+- creates `${XDG_STATE_HOME:-$HOME/.local/state}/tanjun/walls`, seeds
+  `state.json` when missing (migrating the legacy
+  `${XDG_CONFIG_HOME:-$HOME/.config}/tanjun/state.json` if present and never
+  overwriting an existing state or config), and installs `password.conf` /
+  `fingerprint.conf` privately into
+  `${XDG_CONFIG_HOME:-$HOME/.config}/tanjun/pam` with `scripts/tanjun-pam.py`
+  (refusing unsafe modes or symlinks);
 - writes the compositor stub (`~/.config/niri/config.kdl` or
   `~/.config/hypr/hyprland.lua`), backing up a non-Tanjun regular file to
   `*.bak-before-tanjun` and refusing to write through a symlinked stub;
@@ -147,12 +153,15 @@ and a `tanjun-blood` wrapper around `bloodshell run`. The wrapper uses
 }
 ```
 
-The module installs the wrapper, engine, font and helper tools, links
-`${xdg.dataHome}/tanjun-blood` to `checkout`, seeds the Tanjun state directory,
-and writes the same compositor stub as `setup.sh`. `checkout` defaults to the
-pinned flake source; point it at a local clone to edit without rebuilding.
-Disable the old `programs.tanjun` module when switching, because both write the
-same compositor stub and data/state paths.
+The module installs the wrapper, engine, seal font, helper tools and the
+runtime fonts, links `${xdg.dataHome}/tanjun-blood` to `checkout`, creates the
+state and walls directories, migrates a legacy state file when the new one is
+missing (seeding defaults only when both are absent), and writes the same
+compositor stub as `setup.sh`. PAM files are installed under
+`${xdg.configHome}/tanjun/pam` (mode 0600), so a custom `XDG_CONFIG_HOME`
+works. `checkout` defaults to the pinned flake source; point it at a local
+clone to edit without rebuilding. Disable the old `programs.tanjun` module when
+switching, because both write the same compositor stub and data/state paths.
 
 ### NixOS
 
@@ -168,18 +177,21 @@ same compositor stub and data/state paths.
 }
 ```
 
-The NixOS module adds the engine, config package, font and runtime packages,
-enables the matching compositor and sets up the portal/UPower/rtkit defaults.
-It does not create per-user links or compositor stubs; use the Home Manager
-module or `scripts/setup.sh` for those. Do not enable `programs.bloodshell` as
-well, as its systemd service would start a second instance with the default
-config path.
+The NixOS module adds the engine, config package, seal font, runtime packages,
+runtime fonts (with fontconfig) and enables the matching compositor and
+portal/UPower/rtkit defaults. It does not create per-user links or compositor
+stubs; use the Home Manager module or `scripts/setup.sh` for those. Do not
+enable `programs.bloodshell` as well, as its systemd service would start a
+second instance with the default config path.
 
 ## Migration from Quickshell Tanjun
 
 - **Pins, state and wallpapers are preserved.** Pins stay in
-  `~/.config/tanjun/config.json`, state in `~/.local/state/tanjun/state.json`,
-  and wallpapers in `~/.local/state/tanjun/walls` (the legacy
+  `~/.config/tanjun/config.json`; writes keep unknown sections and nested keys,
+  and a malformed `config.json` is left untouched instead of being overwritten
+  with defaults. State moves from the legacy `~/.config/tanjun/state.json`
+  fallback to `~/.local/state/tanjun/state.json`, and wallpapers live in
+  `~/.local/state/tanjun/walls` (the legacy
   `~/.config/hypr/assets/wallpapers` directory is still found by the paint
   script). `matugen` still writes its palette to
   `~/.local/state/tanjun/palette.json` and the compositor color strips to their
@@ -196,12 +208,13 @@ config path.
   and can be removed after switching.
 - **Lock changed.** Bloodshell's lock is experimental and off unless the
   config enables `lock_screen`. It checks passwords through PAM via
-  `bloodshell verify-password`. When `~/.config/tanjun/pam/password.conf`
-  exists (installed by `setup.sh`, the Nix modules, or Tanjun before) the lock
-  uses that private directory and service; otherwise it falls back to the
-  system `login` service. The `pam/` files keep Tanjun's faillock + unix stack.
-  Fingerprint unlocking is not wired separately: it only works if the chosen
-  PAM stack invokes `pam_fprintd` (the separate `fingerprint.conf` attempt from
+  `bloodshell verify-password`. When
+  `${XDG_CONFIG_HOME:-$HOME/.config}/tanjun/pam/password.conf` exists (installed
+  by `setup.sh`, the Nix modules, or Tanjun before) the lock uses that private
+  directory and service; otherwise it falls back to the system `login`
+  service. The `pam/` files keep Tanjun's faillock + unix stack. Fingerprint
+  unlocking is not wired separately: it only works if the chosen PAM stack
+  invokes `pam_fprintd` (the separate `fingerprint.conf` attempt from
   Quickshell would need engine support for two concurrent PAM conversations),
   and dead keys have the limitations documented in bloodshell's lock
   documentation.
