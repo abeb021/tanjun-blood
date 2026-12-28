@@ -125,21 +125,14 @@ in
       run chmod +x "$checkout"/scripts/*.sh "$checkout"/scripts/*.py 2>/dev/null || true
       run chmod +x "$checkout"/compositors/hyprland/scripts/*.sh 2>/dev/null || true
       run chmod +x "$checkout"/compositors/niri/scripts/*.sh 2>/dev/null || true
+      # The lock screen uses these when present; both must stay private and not
+      # group/world writable, so install them as copies rather than store symlinks.
+      if ! run ${pkgs.python3}/bin/python3 "$checkout/scripts/tanjun-pam.py" install "$checkout/pam" ${lib.escapeShellArg "${configDir}/pam"} >/dev/null; then
+        echo "programs.tanjun-blood: could not install PAM files under ${configDir}/pam" >&2
+      fi
     '';
 
-    # The lock screen uses these when present; both must stay private and not
-    # group/world writable. xdg.configFile follows a custom XDG_CONFIG_HOME.
     xdg.configFile = lib.mkMerge [
-      {
-        "tanjun/pam/password.conf" = {
-          source = "${cfg.checkout}/pam/password.conf";
-          mode = "0600";
-        };
-        "tanjun/pam/fingerprint.conf" = {
-          source = "${cfg.checkout}/pam/fingerprint.conf";
-          mode = "0600";
-        };
-      }
       (lib.mkIf (cfg.compositor == "hyprland") {
         "hypr/hyprland.lua".text = ''
           -- Tanjun Blood compositor. Managed by Home Manager (programs.tanjun-blood).
