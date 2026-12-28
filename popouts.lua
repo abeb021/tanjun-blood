@@ -190,23 +190,13 @@ local function attach_corners(edge)
   return "bottom"
 end
 
+local SPRING_EASE = { 0.4, 1.0, 0.1, 1.06 }
+local IN_QUAD = { 0.55, 0.085, 0.68, 0.53 }
+
 local function card(name, children, opts)
   opts = opts or {}
   local c = Theme.colors()
   local edge = Theme.barEdge()
-  -- Bar menus roll out from the bar edge; a larger travel than the panel
-  -- offset makes the slide read as a slide instead of a faint fade.
-  local dist = math.max(64, tonumber(Motion.popY) or 10)
-  local enter = { opacity = 0 }
-  if edge == "bottom" then
-    enter.y = dist
-  elseif edge == "left" then
-    enter.x = -dist
-  elseif edge == "right" then
-    enter.x = dist
-  else
-    enter.y = -dist
-  end
   local glass = Theme.glass()
   local chrome = Theme.attachBorderWidth() > 0
   local box = col {
@@ -218,15 +208,11 @@ local function card(name, children, opts)
     radius = Theme.radius,
     corners = attach_corners(edge),
     blur = glass,
-    animate = PopAnim.opening and open_duration() or Motion.fast,
-    ease = Motion.easeOut,
-    enter = enter,
-    exit = enter,
   }
   for i = 1, #children do
     if children[i] ~= nil then box[#box + 1] = children[i] end
   end
-  local root = stack {
+  local content = stack {
     key = "pop-root-" .. tostring(name),
     align = "stretch",
     valign = "stretch",
@@ -243,24 +229,38 @@ local function card(name, children, opts)
     local border = Theme.attachBorder()
     local vertical = edge == "left" or edge == "right"
     if vertical then
-      root[#root + 1] = row { key = "pop-line-top", h = 1, w_frac = 1, valign = "start", bg = border }
-      root[#root + 1] = row { key = "pop-line-bottom", h = 1, w_frac = 1, valign = "end", bg = border }
+      content[#content + 1] = row { key = "pop-line-top", h = 1, w_frac = 1, valign = "start", bg = border }
+      content[#content + 1] = row { key = "pop-line-bottom", h = 1, w_frac = 1, valign = "end", bg = border }
       if edge == "left" then
-        root[#root + 1] = col { key = "pop-line-free", w = 1, h_frac = 1, align_self = "end", bg = border }
+        content[#content + 1] = col { key = "pop-line-free", w = 1, h_frac = 1, align_self = "end", bg = border }
       else
-        root[#root + 1] = col { key = "pop-line-free", w = 1, h_frac = 1, align_self = "start", bg = border }
+        content[#content + 1] = col { key = "pop-line-free", w = 1, h_frac = 1, align_self = "start", bg = border }
       end
     else
-      root[#root + 1] = col { key = "pop-line-left", w = 1, h_frac = 1, align_self = "start", bg = border }
-      root[#root + 1] = col { key = "pop-line-right", w = 1, h_frac = 1, align_self = "end", bg = border }
+      content[#content + 1] = col { key = "pop-line-left", w = 1, h_frac = 1, align_self = "start", bg = border }
+      content[#content + 1] = col { key = "pop-line-right", w = 1, h_frac = 1, align_self = "end", bg = border }
       if edge == "bottom" then
-        root[#root + 1] = row { key = "pop-line-free", h = 1, w_frac = 1, valign = "start", bg = border }
+        content[#content + 1] = row { key = "pop-line-free", h = 1, w_frac = 1, valign = "start", bg = border }
       else
-        root[#root + 1] = row { key = "pop-line-free", h = 1, w_frac = 1, valign = "end", bg = border }
+        content[#content + 1] = row { key = "pop-line-free", h = 1, w_frac = 1, valign = "end", bg = border }
       end
     end
   end
-  return root
+  -- BarPop's SpringProgress reveals the card by growing a clip from the bar's
+  -- edge while the contents stay still. `wipe` does the same in the engine.
+  return stack {
+    key = "pop-wipe-" .. tostring(name),
+    clip = true,
+    wipe = 1,
+    wipe_from = edge,
+    animate = PopAnim.opening and open_duration() or Motion.fast,
+    ease = PopAnim.opening and SPRING_EASE or IN_QUAD,
+    enter = { wipe = 0 },
+    exit = { wipe = 0 },
+    align = "stretch",
+    valign = "stretch",
+    content,
+  }
 end
 
 local function head(title, status, extras, c)

@@ -7,11 +7,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798473429,
-        "narHash": "sha256-/fww/37F9kbEvR7Tlr+CAxkAEX108HhW7ytXRy0n8ao=",
+        "lastModified": 1798479494,
+        "narHash": "sha256-ez+f65MMZ2k88soY3R+k8zQQXKgIwwjQ2NqRxsyeXlQ=",
         "owner": "abeb021",
         "repo": "bloodshell",
-        "rev": "a84d3772fa6b59f5c0b2573ec4e684c97d426570",
+        "rev": "9d6fb57852f2cca28437ea34020e2b0cc5acddf6",
         "type": "github"
       },
       "original": {
