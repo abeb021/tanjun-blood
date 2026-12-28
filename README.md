@@ -4,7 +4,9 @@ Tanjun Desktop is the Tanjun shell configuration ported to the
 [bloodshell](https://github.com/NachoOsella/bloodshell) engine. It is a
 configuration repository, not an engine or a fork of bloodshell: the engine is
 a separate program, and this repository contains the layers, themes, scripts
-and compositor integration that run on top of it.
+and compositor integration that run on top of it. See
+[PERFORMANCE.md](PERFORMANCE.md) for the comparison with the old Quickshell
+Tanjun.
 
 ## What is in this repository
 
