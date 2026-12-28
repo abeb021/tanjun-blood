@@ -194,7 +194,9 @@ local function card(name, children, opts)
   opts = opts or {}
   local c = Theme.colors()
   local edge = Theme.barEdge()
-  local dist = tonumber(Motion.popY) or 10
+  -- Bar menus roll out from the bar edge; a larger travel than the panel
+  -- offset makes the slide read as a slide instead of a faint fade.
+  local dist = math.max(64, tonumber(Motion.popY) or 10)
   local enter = { opacity = 0 }
   if edge == "bottom" then
     enter.y = dist
