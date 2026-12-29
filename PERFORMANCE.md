@@ -4,6 +4,8 @@ Measured on the laptop (Intel Core i5-12450H, kernel 7.4.0) with both shells
 driving the same Tanjun config and state. Each run used an isolated nested
 Hyprland compositor at 1920x1200, scale 1.25, with GPU rendering enabled for
 both shells. Three alternating runs per shell; values below are medians.
+Recorded with bloodshell 0.1.5; v0.1.6 adds the upstream idle-reclaim and
+hot-path reductions, so this is the conservative comparison.
 
 | Metric | Tanjun (Quickshell 0.3.2) | Tanjun Desktop (bloodshell 0.1.5) | Change |
 |---|---:|---:|---:|

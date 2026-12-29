@@ -9,7 +9,7 @@ The Tanjun shell as a single GPU-rendered Wayland process — rebuilt on the nat
 7.6× faster to start, 9.7× less idle memory, ~8× lower idle CPU. Same Tanjun config, state, pins and PAM.
 
 [![GitHub](https://img.shields.io/badge/GitHub-abeb021%2Ftanjun--desktop-0c0c0c?style=flat-square&logo=github)](https://github.com/abeb021/tanjun-desktop)
-[![bloodshell 0.1.5](https://img.shields.io/badge/engine-bloodshell%200.1.5-dc1f3a?style=flat-square)](https://github.com/NachoOsella/bloodshell)
+[![bloodshell 0.1.6](https://img.shields.io/badge/engine-bloodshell%200.1.6-dc1f3a?style=flat-square)](https://github.com/NachoOsella/bloodshell)
 [![Blood](https://img.shields.io/badge/language-Blood-7a1020?style=flat-square)](https://blood-lang.org/)
 [![Lua](https://img.shields.io/badge/config-Lua-2c2d72?style=flat-square&logo=lua&logoColor=white)](#whats-inside)
 [![niri + Hyprland](https://img.shields.io/badge/Wayland-niri%20%2B%20Hyprland-ffbc00?style=flat-square&logo=wayland&logoColor=black)](#whats-inside)
@@ -47,7 +47,9 @@ lives in one GPU-rendered `bloodshell` process instead of a Quickshell process
 plus a helper. Measured on the laptop (Intel Core i5-12450H, kernel 7.4.0)
 with both shells driving the same Tanjun config and state, in an isolated
 nested Hyprland at 1920×1200, scale 1.25, GPU rendering, three alternating
-runs; values are medians.
+runs; values are medians. The comparison was recorded on bloodshell 0.1.5;
+the flake now pins bloodshell v0.1.6, which adds further idle-reclaim and
+hot-path reductions upstream.
 
 | Metric | Tanjun (Quickshell 0.3.2) | Tanjun Desktop (bloodshell 0.1.5) | Change |
 |---|---:|---:|---:|
@@ -73,7 +75,7 @@ these measured values.
 
 ## Quickstart
 
-Install [bloodshell](https://github.com/NachoOsella/bloodshell) v0.1.5 or newer
+Install [bloodshell](https://github.com/NachoOsella/bloodshell) v0.1.6 or newer
 on `PATH` and run a Wayland session on **niri** or **Hyprland**. The usual
 runtime set is `bash`, `python3`, `cliphist`, `wl-clipboard`, `brightnessctl`,
 `playerctl`, `libnotify` (`notify-send`), `matugen` for **From wall**, `curl`
@@ -367,7 +369,7 @@ you had copied rules into your own compositor config, replace `quickshell` IPC
 calls with `bloodshell ipc call tanjun ...` and the old
 `~/.local/share/tanjun/...` paths with `~/.local/share/tanjun-desktop/...` (or
 `${XDG_DATA_HOME:-$HOME/.local/share}/tanjun-desktop/...`). Tanjun Desktop
-needs bloodshell v0.1.5 or newer from
+needs bloodshell v0.1.6 or newer from
 [NachoOsella/bloodshell](https://github.com/NachoOsella/bloodshell); one
 bloodshell instance runs per Wayland display, matching the compositor's IPC
 socket.

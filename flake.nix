@@ -4,9 +4,7 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
-    # Upstream v0.1.5 has a stale libraries hash for Blood 0.0.25; use the
-    # one-commit fork branch until NachoOsella/bloodshell#15 merges.
-    bloodshell.url = "github:abeb021/bloodshell/nix-libraries-hash";
+    bloodshell.url = "github:NachoOsella/bloodshell/v0.1.6";
     bloodshell.inputs.nixpkgs.follows = "nixpkgs";
   };
 
