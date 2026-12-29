@@ -120,6 +120,60 @@ local function block(title, children)
   return col(out)
 end
 
+local function square_slider(opts)
+  local c = colors()
+  local r = radius()
+  local value = tonumber(opts.value) or 0
+  if value ~= value or value < 0 then value = 0 elseif value > 1 then value = 1 end
+  local fill = opts.color or c.accent
+  local thumb = tonumber(opts.knob) or 12
+  local track_h = 4
+  local step = tonumber(opts.step) or 0.05
+  local function norm(v)
+    v = tonumber(v) or 0
+    if v < 0 then return 0 elseif v > 1 then return 1 end
+    return v
+  end
+  local function change(v)
+    v = norm(v)
+    if opts.on_change then opts.on_change(v) end
+  end
+  return stack {
+    key = opts.key,
+    h = tonumber(opts.h) or 16,
+    cursor = "pointer",
+    on_drag = function(x, _, stage)
+      if stage == "end" then
+        if opts.on_done then opts.on_done(norm(x)) end
+      else
+        change(x)
+      end
+    end,
+    on_wheel = function(dy)
+      local v = norm(value - (tonumber(dy) or 0) * step)
+      change(v)
+      if opts.on_done then opts.on_done(v) end
+    end,
+    row {
+      w_frac = 1, h = track_h, valign = "center",
+      bg = opts.track or c.bg, radius = r,
+    },
+    row {
+      w_frac = value, h = track_h, valign = "center",
+      bg = fill, radius = r, animate = Motion.fast, ease = "out",
+      justify = "end", align = "center",
+      row {
+        x = thumb / 2,
+        w = thumb, h = thumb,
+        bg = opts.knob_color or c.fg,
+        border = c.bg,
+        border_width = 1,
+        radius = r,
+      },
+    },
+  }
+end
+
 local function meterRow(opts)
   local c = colors()
   local danger = opts.danger == true
@@ -154,12 +208,10 @@ local function meterRow(opts)
   end
   out[#out + 1] = row(head)
   if opts.interactive then
-    out[#out + 1] = slider {
-      value = ratio, on_change = opts.on_change,
-      h = 8, radius = r, color = color, track = c.bg,
-      knob = (type(Theme.chrome) == "function" and Theme.chrome()) and 6 or nil,
-      knob_color = c.fg, fill_animate = Motion.fast,
-      hit_top = 5, hit_bottom = 5,
+    out[#out + 1] = square_slider {
+      key = opts.key and (opts.key .. "-slider") or nil,
+      value = ratio, color = color, track = c.bg,
+      knob_color = c.fg, on_change = opts.on_change,
     }
   else
     out[#out + 1] = meter {

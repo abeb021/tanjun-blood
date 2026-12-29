@@ -371,21 +371,53 @@ end
 local function volume_slider(o)
   local c = Theme.colors()
   local fill = o.color or c.accent
-  return slider {
+  local value = clamp(o.value, 0, 1)
+  local step = tonumber(o.step) or 0.05
+  local snap = tonumber(o.snap)
+  local thumb = tonumber(o.knob) or 12
+  local track_h = 4
+  local function rounded(v)
+    v = clamp(v, 0, 1)
+    if snap and snap > 0 then
+      v = clamp(floor(v / snap + 0.5) * snap, 0, 1)
+    end
+    return v
+  end
+  local function change(v)
+    if o.on_change then o.on_change(rounded(v)) end
+  end
+  local function done(v)
+    if o.on_done then o.on_done(rounded(v)) end
+  end
+  return stack {
     key = o.key,
-    value = clamp(o.value, 0, 1),
-    h = 6,
-    radius = Theme.radius,
-    color = fill,
-    track = Theme.hairline(),
-    knob = 10,
-    knob_color = fill,
-    fill_animate = Motion.fast,
-    hit_top = 7,
-    hit_bottom = 7,
-    step = 0.05,
-    on_change = o.on_change,
-    on_done = o.on_done,
+    h = tonumber(o.h) or 16,
+    cursor = "pointer",
+    on_drag = function(x, _, stage)
+      if stage == "end" then done(x) else change(x) end
+    end,
+    on_wheel = function(dy)
+      local v = rounded(value - (tonumber(dy) or 0) * step)
+      change(v)
+      done(v)
+    end,
+    row {
+      w_frac = 1, h = track_h, valign = "center",
+      bg = o.track or Theme.hairline(), radius = Theme.radius,
+    },
+    row {
+      w_frac = value, h = track_h, valign = "center",
+      bg = fill, radius = Theme.radius, animate = Motion.fast, ease = "out",
+      justify = "end", align = "center",
+      row {
+        x = thumb / 2,
+        w = thumb, h = thumb,
+        bg = o.knob_color or c.fg,
+        border = c.bg,
+        border_width = 1,
+        radius = Theme.radius,
+      },
+    },
   }
 end
 

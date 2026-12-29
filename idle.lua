@@ -46,9 +46,28 @@ local function currentMins()
   return out
 end
 
+local lastOn = nil
+
+local function hasAny(m)
+  for _, key in ipairs(KEYS) do
+    if (m[key] or 0) > 0 then return true end
+  end
+  return false
+end
+
+local function remember(m)
+  if not hasAny(m) then return end
+  local copy = {}
+  for _, key in ipairs(KEYS) do copy[key] = m[key] or 0 end
+  lastOn = copy
+end
+
+remember(currentMins())
+
 function Idle.json()
   local m = currentMins()
   return json.encode {
+    enabled = hasAny(m),
     dim = m.dim,
     lock = m.lock,
     dpms = m.dpms,
@@ -173,6 +192,42 @@ local function registerWatchers()
   end
 end
 
+function Idle.enabled()
+  return hasAny(currentMins())
+end
+
+local function writeMins(m)
+  local patch = {}
+  for _, key in ipairs(KEYS) do
+    local bounds = BOUNDS[key]
+    patch[FIELDS[key]] = clampMin(m[key] or 0, bounds[1], bounds[2])
+  end
+  Config.update("idle", patch)
+  registerWatchers()
+end
+
+function Idle.setEnabled(on)
+  if on then
+    local m = lastOn or {}
+    if not hasAny(m) then
+      local defaults = (Config.defaults and Config.defaults.idle) or {}
+      local restored = {}
+      for _, key in ipairs(KEYS) do
+        restored[key] = minsOf(defaults[FIELDS[key]], FALLBACK[key])
+      end
+      m = restored
+    end
+    writeMins(m)
+  else
+    remember(currentMins())
+    cancelSleep()
+    local zeros = {}
+    for _, key in ipairs(KEYS) do zeros[key] = 0 end
+    writeMins(zeros)
+  end
+  return Idle.json()
+end
+
 function Idle.reload()
   registerWatchers()
 end
@@ -196,6 +251,7 @@ function Idle.apply(raw)
   end
   if next(patch) ~= nil then Config.update("idle", patch) end
   registerWatchers()
+  remember(currentMins())
   return Idle.json()
 end
 

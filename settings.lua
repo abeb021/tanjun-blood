@@ -216,6 +216,29 @@ local function applyScreenScale(name, pos)
   end
 end
 
+local IDLE_FIELDS = { "dimMin", "lockMin", "dpmsMin", "sleepMin", "hibernateMin" }
+
+local function idleIsOn()
+  local cur = Config.C.idle or {}
+  for _, field in ipairs(IDLE_FIELDS) do
+    if (tonumber(cur[field]) or 0) > 0 then return true end
+  end
+  return false
+end
+
+local function setIdleEnabled(on)
+  if Idle and type(Idle.setEnabled) == "function" then
+    Idle.setEnabled(on)
+    return
+  end
+  local defaults = { dimMin = 2, lockMin = 5, dpmsMin = 10, sleepMin = 15, hibernateMin = 30 }
+  local patch = {}
+  for _, field in ipairs(IDLE_FIELDS) do
+    patch[field] = on and defaults[field] or 0
+  end
+  Config.update("idle", patch)
+end
+
 local function bumpIdle(key, delta)
   if Idle and type(Idle.bump) == "function" then
     Idle.bump(key, delta)
@@ -517,6 +540,7 @@ local function switchFor(on, toggle)
   return switch {
     on = on == true,
     on_toggle = toggle,
+    radius = Theme.radius,
     color = t.accent,
     track = t.raised,
     knob_color = on and t.bg or t.fg,
@@ -735,7 +759,7 @@ local function pageSound()
       },
     },
     slider {
-      value = muted and 0 or math.min(volume, 1), h = 10, radius = 5,
+      value = muted and 0 or math.min(volume, 1), h = 10, radius = Theme.radius,
       color = muted and t.danger or t.accent, track = t.raised, knob = 10, knob_color = t.fg,
       on_change = function(v) audio.set_volume(v) end,
     },
@@ -814,7 +838,7 @@ local function pageSound()
         bg = t.surface, border = t.line,
         col(labelCol),
         slider {
-          w = 140, h = 8, radius = 4, value = nm and 0 or math.min(tonumber(node.volume) or 0, 1),
+          w = 140, h = 8, radius = Theme.radius, value = nm and 0 or math.min(tonumber(node.volume) or 0, 1),
           color = nm and t.danger or t.accent, track = t.raised, knob = 8, knob_color = t.fg,
           on_change = function(v) audio.set_node_volume(node.id, v) end,
         },
@@ -875,7 +899,7 @@ local function pageSound()
         },
       },
       slider {
-        value = micMuted and 0 or math.min(micVolume, 1), h = 10, radius = 5,
+        value = micMuted and 0 or math.min(micVolume, 1), h = 10, radius = Theme.radius,
         color = micMuted and t.danger or t.accent, track = t.raised, knob = 10, knob_color = t.fg,
         on_change = function(v) audio.set_mic_volume(v) end,
       },
@@ -1007,7 +1031,7 @@ local function pageNetwork()
         },
         row {
           gap = 6, align = "center",
-          meter { value = strength, w = 38, h = 4, radius = 2, color = connected and t.accent or t.sub, track = t.raised },
+          meter { value = strength, w = 38, h = 4, radius = Theme.radius, color = connected and t.accent or t.sub, track = t.raised },
           text { tostring(spct) .. "%", size = 10, color = t.sub, w = 32, text_align = "end" },
         },
         text { action, size = 9, weight = 700, tracking = 1, color = connected and t.danger or (pending and t.sub or t.accent), font = Theme.fontUi() },
@@ -1201,7 +1225,7 @@ local function pageScreen()
         text { string.format("%d%%", math.floor(bpct + 0.5)), size = 13, weight = 600, color = t.fg },
       },
       slider {
-        value = math.max(0, math.min(1, bpct / 100)), h = 10, radius = 5,
+        value = math.max(0, math.min(1, bpct / 100)), h = 10, radius = Theme.radius,
         color = t.accent, track = t.raised, knob = 10, knob_color = t.fg,
         on_change = function(v)
           S.brightnessPreview = v
@@ -1240,7 +1264,7 @@ local function pageScreen()
       text { string.format("%dK", math.floor(kelvin + 0.5)), size = 13, weight = 600, color = t.fg },
     },
     slider {
-      value = tempPos, h = 10, radius = 5, color = t.accent, track = t.raised, knob = 10, knob_color = t.fg,
+      value = tempPos, h = 10, radius = Theme.radius, color = t.accent, track = t.raised, knob = 10, knob_color = t.fg,
       on_change = function(v)
         S.nightPreview = v
         screenCall("previewNight", 6500 - v * 3500)
@@ -1309,7 +1333,7 @@ local function pageScreen()
       }
       local sc = tonumber(mon.scale) or 1
       local sl = {
-        grow = 1, min_w = 80, h = 10, radius = 5,
+        grow = 1, min_w = 80, h = 10, radius = Theme.radius,
         value = scalePos(sc, scales), color = t.accent, track = t.raised,
         knob = 10, knob_color = t.fg,
         on_change = function(v) applyScreenScale(name, v) end,
@@ -1378,7 +1402,7 @@ local function pageBattery()
         },
       },
       meter {
-        value = math.max(0, math.min(1, percent / 100)), h = 8, radius = 4,
+        value = math.max(0, math.min(1, percent / 100)), h = 8, radius = Theme.radius,
         color = charging and t.good or (low and t.danger or t.accent), track = t.raised,
       },
       #bits > 0 and text { table.concat(bits, "  ·  "), size = 10, color = t.sub, lines = 2 } or nil,
@@ -1407,6 +1431,21 @@ local function pageBattery()
 
   out[#out + 1] = head("IDLE", "Minutes until each step. 0 disables it.")
   local cfgIdle = Config.C.idle or {}
+  local idleOn = idleIsOn()
+  out[#out + 1] = row {
+    key = "idle-master", h = 52, pad_x = 12, gap = 10, align = "center",
+    radius = Theme.radius, bg = t.surface, border = t.line,
+    col {
+      gap = 1, grow = 1,
+      text { "IDLE STAGES", size = 12, weight = 600, color = t.fg },
+      text {
+        idleOn and "armed — turn off to keep the session awake"
+          or "disabled — the session never dims, locks, sleeps or hibernates",
+        size = 10, color = t.sub, lines = 2,
+      },
+    },
+    switchFor(idleOn, function(onv) setIdleEnabled(onv) end),
+  }
   local rows = {
     { key = "dim", label = "DIM", desc = "dim the screen", field = "dimMin", step = 1 },
     { key = "lock", label = "LOCK", desc = "lock the session", field = "lockMin", step = 1 },
@@ -1850,18 +1889,18 @@ local function stylePreview(t, panel, r)
     x = 8, y = 72, w = 214, h = 10, align = "start", valign = "start",
   }
   local ty = math.floor((10 - trackH) / 2)
-  slider[#slider + 1] = col { x = 0, y = ty, w = 214, h = trackH, bg = tSurface, radius = 2 }
-  slider[#slider + 1] = col { x = 0, y = ty, w = 107, h = trackH, bg = tAccent, radius = 2 }
+  slider[#slider + 1] = col { x = 0, y = ty, w = 214, h = trackH, bg = tSurface, radius = Theme.radius }
+  slider[#slider + 1] = col { x = 0, y = ty, w = 107, h = trackH, bg = tAccent, radius = Theme.radius }
   if panel then
     slider[#slider + 1] = col {
-      x = -2, y = ty - 2, w = 111, h = trackH + 4, radius = 4,
+      x = -2, y = ty - 2, w = 111, h = trackH + 4, radius = Theme.radius,
       border = fade(tAccent, 0.35), border_width = 2,
     }
   end
   local thY = math.floor((10 - thumb) / 2)
   slider[#slider + 1] = col {
     x = 107 - thumb / 2, y = thY, w = thumb, h = thumb, bg = tAccent,
-    radius = panel and thumb / 2 or Theme.radius,
+    radius = Theme.radius,
     border = tBg, border_width = 1,
   }
   frame[#frame + 1] = slider
@@ -2022,7 +2061,7 @@ local function pageStyle()
       text { tostring(math.floor(shownPct + 0.5)) .. "%", size = 13, weight = 600, color = t.fg },
     },
     slider {
-      value = math.max(0, math.min(1, sliderVal)), h = 10, radius = 5,
+      value = math.max(0, math.min(1, sliderVal)), h = 10, radius = Theme.radius,
       color = t.accent, track = t.raised, knob = 10, knob_color = t.fg, step = 0.05,
       on_change = function(v) S.speedPreview = v end,
       on_done = function(v)
