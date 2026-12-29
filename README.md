@@ -13,6 +13,14 @@ Tanjun.
 - Lua configuration for bloodshell (`init.lua`, `config.lua`, `theme.lua`,
   `state.lua`, `motion.lua`, `ipc.lua`, `lock.lua`, ...). The repository root is
   the bloodshell config folder.
+- Launcher views for clipboard (`;`), storage (`%`) and translator (`!`):
+  searchable clips with filters, previews and pinning; an interactive
+  two-ring folder chart that reviews folders and moves them to the Trash
+  (`scripts/tanjun-storage.py`); and a side-by-side translator. Typing a
+  program like `storage`, `clipboard` or `translator` in search opens its view,
+  and `:3000` shows and quits the program listening on that port
+  (`scripts/tanjun-port.py`). `Super+A` opens the launcher in the niri and
+  Hyprland keybinds; `Super+Space` switches keyboard layouts.
 - Eleven named color palettes in `themes/`, plus **From wall** generated from
   the wallpaper with `matugen`.
 - Compositor configuration for **niri** (`compositors/niri/`) and **Hyprland**

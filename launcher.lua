@@ -5,6 +5,28 @@ local Motion = require("motion")
 local Ui = require("state")
 local Clock = require("clock")
 local Weather = require("weather")
+local Clipboard = require("clipboard")
+local Storage = require("storage")
+local Translator = require("translator")
+local Ports = require("port")
+
+local BUILTINS = {
+  {
+    id = "storage", name = "Storage", generic = "Disk usage and Trash",
+    keywords = { "disk", "space", "files", "folders", "trash", "home", "drive" },
+    glyph = "󰋊", prefix = "%",
+  },
+  {
+    id = "clipboard", name = "Clipboard", generic = "Clipboard history",
+    keywords = { "clips", "history", "copy", "paste", "cliphist" },
+    glyph = "󰅌", prefix = ";",
+  },
+  {
+    id = "translator", name = "Translator", generic = "Translate text",
+    keywords = { "translate", "translation", "language", "languages" },
+    glyph = "󰗊", prefix = "!",
+  },
+}
 
 local function value(v, ...)
   if type(v) == "function" then return v(...) end
@@ -20,6 +42,9 @@ local function modeOf(raw)
   local ch = tostring(raw or ""):sub(1, 1)
   if ch == "=" then return "calc" end
   if ch == ";" then return "clip" end
+  if ch == "%" then return "storage" end
+  if ch == "!" then return "translator" end
+  if ch == ":" then return "port" end
   if ch == "?" then return "web" end
   if ch == "/" then return "act" end
   if ch == "@" then return "music" end
@@ -89,22 +114,22 @@ local L = state {
   browse = false,
   calcOut = "",
   calcBody = "",
-  clips = {},
   editing = false,
   draft = "",
 }
 
 local calcTimer = nil
 local calcGen = 0
-local clipGen = 0
-local clipsLoaded = false
+local activeView = "apps"
+local setText
 local latest = { rows = {}, idx = 1 }
 
 local function resetOnOpen()
   if calcTimer then calcTimer:stop(); calcTimer = nil end
   calcGen = calcGen + 1
-  clipGen = clipGen + 1
-  clipsLoaded = false
+  activeView = "apps"
+  Ports.clear()
+  Translator.clear()
   L.text = ""
   L.index = 1
   L.browse = false
@@ -112,36 +137,21 @@ local function resetOnOpen()
   L.draft = ""
   L.calcOut = ""
   L.calcBody = ""
-  L.clips = {}
 end
 
-local wasOpen, wasMonitor = false, ""
+local wasOpen, wasMonitor, skipResetOnce = false, "", false
 watch(function()
   return { open = Ui.launcher == true, monitor = Ui.launcherMonitor or "" }
 end, function(now)
-  if now.open and (not wasOpen or now.monitor ~= wasMonitor) then resetOnOpen() end
+  if now.open and (not wasOpen or now.monitor ~= wasMonitor) then
+    if not wasOpen and skipResetOnce then
+      skipResetOnce = false
+    else
+      resetOnOpen()
+    end
+  end
   wasOpen, wasMonitor = now.open, now.monitor
 end)
-
-local function splitClip(line)
-  local s = tostring(line or "")
-  local id, preview = s:match("^([^\t]*)\t(.*)$")
-  if not id then return "", s end
-  return (id:gsub("[^%d]", "")), preview
-end
-
-local function loadClips()
-  local gen = clipGen
-  exec({ "cliphist", "list" }, function(out)
-    if gen ~= clipGen then return end
-    local lines = {}
-    for line in tostring(out or ""):gmatch("[^\r\n]+") do
-      if #lines >= 40 then break end
-      lines[#lines + 1] = line
-    end
-    L.clips = lines
-  end)
-end
 
 local function appHay(a)
   local bits = {
@@ -214,19 +224,30 @@ local function buildRows(raw)
     return out
   end
 
-  if mode == "clip" then
-    local low = q:lower()
-    for _, line in ipairs(L.clips) do
-      if #out >= 30 then break end
-      local id, preview = splitClip(line)
-      if id ~= "" then
-        if low == "" or preview:lower():find(low, 1, true) or tostring(line):lower():find(low, 1, true) then
-          out[#out + 1] = { kind = "clip", key = "clip:" .. id, id = id, name = preview, line = line }
-        end
+  if mode == "port" then
+    local P = Ports.P
+    if q == "" then
+      out[1] = { kind = "hint", key = "hint:port", name = "type a port  ·  e.g. :3000" }
+    elseif not q:match("^%d+$") then
+      out[1] = { kind = "hint", key = "hint:port-bad", name = "type a port number" }
+    elseif not tonumber(q) or tonumber(q) < 1 or tonumber(q) > 65535 then
+      out[1] = { kind = "hint", key = "hint:port-bad", name = "port must be 1–65535" }
+    elseif P.query ~= q then
+      out[1] = { kind = "hint", key = "hint:port-wait", name = "looking up port " .. q .. "…" }
+    elseif P.loading then
+      out[1] = { kind = "hint", key = "hint:port-wait", name = "looking up port " .. q .. "…" }
+    elseif P.error ~= "" then
+      out[1] = { kind = "hint", key = "hint:port-error", name = P.error }
+    elseif #(P.procs or {}) == 0 then
+      out[1] = { kind = "hint", key = "hint:port-none", name = "no program listening on port " .. q }
+    else
+      for _, proc in ipairs(P.procs) do
+        out[#out + 1] = {
+          kind = "port", key = "port:" .. tostring(proc.pid) .. ":" .. q,
+          pid = proc.pid, port = tonumber(q), name = tostring(proc.name or "process"),
+          cmd = tostring(proc.cmdline or ""), proc = proc,
+        }
       end
-    end
-    if #out == 0 then
-      out[1] = { kind = "hint", key = "hint:clip", name = q ~= "" and "no clips" or "no clipboard history" }
     end
     return out
   end
@@ -258,6 +279,8 @@ local function buildRows(raw)
       { id = "shutdown", name = "shutdown" },
       { id = "dnd", name = Ui.dnd and "do not disturb · off" or "do not disturb · on" },
       { id = "clipboard", name = "clipboard" },
+      { id = "storage", name = "storage" },
+      { id = "translator", name = "translator" },
       { id = "sidebar", name = "system" },
       { id = "settings", name = "settings" },
     }
@@ -309,7 +332,21 @@ local function buildRows(raw)
       end
     end
   end
+  for _, b in ipairs(BUILTINS) do
+    local hay = (b.name .. " " .. b.generic .. " " .. table.concat(b.keywords, " ")):lower()
+    if low == "" or hay:find(low, 1, true) then
+      local prefix = (low ~= "" and b.name:lower():sub(1, #low) == low) and 1 or 0
+      out[#out + 1] = {
+        kind = "builtin", key = "builtin:" .. b.id, id = b.id, name = b.name,
+        generic = b.generic, glyph = b.glyph, builtin = b,
+        count = 0, last = 0, prefix = prefix,
+      }
+    end
+  end
   table.sort(out, function(x, y)
+    local xb = x.kind == "builtin"
+    local yb = y.kind == "builtin"
+    if xb ~= yb then return yb end
     if x.count ~= y.count then return x.count > y.count end
     if x.last ~= y.last then return x.last > y.last end
     if x.prefix ~= y.prefix then return x.prefix > y.prefix end
@@ -342,8 +379,11 @@ local function runAction(id)
     Ui.toggleDnd()
     close()
   elseif id == "clipboard" then
-    close()
-    Ui.toggleClipboard()
+    if setText then setText(";") end
+  elseif id == "storage" then
+    if setText then setText("%") end
+  elseif id == "translator" then
+    if setText then setText("!") end
   elseif id == "sidebar" then
     close()
     Ui.toggleSidebar()
@@ -375,13 +415,13 @@ local function activateRow(row)
     bumpLaunch(row.id)
     apps.launch(row.id)
     close()
+  elseif row.kind == "builtin" then
+    if setText and row.builtin and row.builtin.prefix then setText(row.builtin.prefix) end
+  elseif row.kind == "port" then
+    if row.pid then exec({ "kill", "-TERM", tostring(row.pid) }) end
+    close()
   elseif row.kind == "calc" then
     if row.value and row.value ~= "" then clipboard.copy(row.value) end
-    close()
-  elseif row.kind == "clip" then
-    if row.id and row.id ~= "" then
-      exec({ "bash", "-c", 'cliphist decode "$1" | wl-copy', "_", row.id })
-    end
     close()
   elseif row.kind == "web" then
     if row.url and row.url ~= "" then exec({ "xdg-open", row.url }) end
@@ -393,7 +433,7 @@ local function activateRow(row)
   end
 end
 
-local function setText(t)
+setText = function(t)
   L.text = t
   L.index = 1
   if t ~= "" then L.browse = false end
@@ -423,9 +463,29 @@ local function setText(t)
     L.calcOut = ""
     L.calcBody = ""
   end
-  if mode == "clip" and not clipsLoaded then
-    clipsLoaded = true
-    loadClips()
+
+  local view = mode == "clip" and "clip"
+    or (mode == "storage" and "storage"
+    or (mode == "translator" and "translator" or "apps"))
+  if view ~= activeView then
+    if activeView == "translator" then Translator.clear() end
+    activeView = view
+    if view == "clip" then
+      Clipboard.open()
+    elseif view == "storage" then
+      Storage.open()
+    elseif view == "translator" then
+      Translator.open(tostring(t or ""):sub(2))
+    end
+  end
+  if mode == "clip" then
+    Clipboard.setQuery(tostring(t or ""):sub(2))
+  elseif mode == "storage" then
+    Storage.setQuery(tostring(t or ""):sub(2))
+  elseif mode == "port" then
+    Ports.lookup(tostring(t or ""):sub(2))
+  else
+    Ports.clear()
   end
 end
 
@@ -446,7 +506,17 @@ end
 local function nudge(dir)
   if L.editing then return end
   local raw = L.text
-  if raw == "" and not L.browse and modeOf(raw) == "apps" then
+  local mode = modeOf(raw)
+  if mode == "clip" then
+    Clipboard.move(dir)
+    return
+  elseif mode == "storage" then
+    Storage.move(dir)
+    return
+  elseif mode == "translator" then
+    return
+  end
+  if raw == "" and not L.browse and mode == "apps" then
     if dir > 0 then
       L.browse = true
       L.index = 1
@@ -601,8 +671,8 @@ local function restCard(innerW, restH)
 
   local hints = row { gap = 16, align = "center", wrap = true }
   for _, h in ipairs {
-    { "↓", "apps" }, { "=", "calc" }, { ";", "clips" },
-    { "?", "web" }, { "/", "act" }, { "@", "music" },
+    { "↓", "apps" }, { "=", "calc" }, { ";", "clips" }, { "%", "storage" },
+    { "!", "translate" }, { ":", "port" }, { "?", "web" }, { "/", "act" }, { "@", "music" },
   } do
     hints[#hints + 1] = row {
       gap = 6,
@@ -626,10 +696,13 @@ overlay {
   keyboard = "exclusive",
   namespace = "tanjun-launcher",
   on_key = function(key)
+    local mode = modeOf(L.text)
     if key == "Escape" then
       if L.editing then
         L.editing = false
         L.draft = ""
+      elseif mode == "storage" and Storage.back() then
+        -- consumed: cancelled a confirmation or climbed one folder
       else
         Ui.closeMenus()
       end
@@ -637,75 +710,146 @@ overlay {
       nudge(1)
     elseif key == "Up" or key == "shift+Tab" then
       nudge(-1)
+    elseif mode == "clip" then
+      if key == "ctrl+p" then
+        Clipboard.togglePin()
+      elseif key == "ctrl+Delete" or key == "Delete" then
+        Clipboard.deleteSelected()
+      elseif key == "ctrl+Tab" then
+        Clipboard.cycleFilter(1)
+      elseif key == "ctrl+shift+Tab" then
+        Clipboard.cycleFilter(-1)
+      end
+    elseif mode == "storage" then
+      if key == "Delete" or key == "ctrl+Delete" then
+        Storage.trashSelected()
+      elseif key == "alt+Left" or key == "ctrl+Left" then
+        Storage.goUp()
+      elseif key == "ctrl+r" then
+        Storage.rescan()
+      elseif key == "shift+Return" or key == "shift+KP_Enter" then
+        Storage.revealSelected()
+      end
+    elseif mode == "translator" then
+      if key == "ctrl+l" then
+        Translator.cycleTarget()
+      end
     end
   end,
   view = function(monitor)
     local c = Theme.colors()
     local raw = L.text or ""
+    local mode = modeOf(raw)
+    local richClip = mode == "clip"
+    local richStorage = mode == "storage"
+    local richTranslator = mode == "translator"
+    local richTop = richClip or richStorage
+    local rich = richClip or richStorage or richTranslator
     local showRest = raw == "" and not L.browse
     local rows = {}
-    if not showRest then rows = buildRows(raw) end
+    if not showRest and not rich then rows = buildRows(raw) end
     local n = #rows
     local idx = n > 0 and math.max(1, math.min(n, L.index or 1)) or 1
     latest.rows, latest.idx = rows, idx
 
+    local function backView()
+      if modeOf(L.text) == "storage" and Storage.back() then return end
+      setText("")
+    end
+
     local pad = Theme.pad
-    local inputH = 32
-    local cardW = math.min(560, math.max(260, monitor.width - 32))
-    local cardH = math.floor(math.min(monitor.height * 0.72, (raw ~= "" or L.browse) and 520 or 460))
+    local inputH = richTop and 34 or 32
+    local maxCardH = math.max(220, monitor.height - 32)
+    local cardW = rich and math.min(920, math.max(300, monitor.width - 32))
+      or math.min(560, math.max(260, monitor.width - 32))
+    local cardH
+    if rich then
+      cardH = math.min(640, maxCardH)
+    else
+      cardH = math.floor(math.min(monitor.height * 0.72, (raw ~= "" or L.browse) and 520 or 460))
+    end
     if cardH < 1 then cardH = 1 end
     local innerW = cardW - pad * 2
-    local listH = math.max(40, cardH - pad * 2 - inputH - Theme.gap)
+    local listH = math.max(40, cardH - pad * 2 - (richTranslator and 0 or (inputH + Theme.gap)))
 
     local query
-    if L.editing then
-      query = input {
-        key = "launcher-input",
-        text = L.draft,
-        placeholder = "Weather city  ·  Enter to save, Esc to cancel",
-        placeholder_color = c.fgSub,
-        focus = true,
-        h = inputH,
-        grow = 0,
-        pad_x = 10,
-        bg = c.surface,
-        border = c.accent,
-        border_width = 1,
-        radius = Theme.radius,
-        color = c.fg,
-        font = Theme.fontUi(),
-        size = Theme.typeBody(),
-        selection_color = Theme.alpha(c.accent, 0.35),
-        on_change = function(t) L.draft = t end,
-        on_submit = function() commitCity() end,
-      }
-    else
-      query = input {
-        key = "launcher-input",
-        text = raw,
-        placeholder = "Search apps  ·  = calc  ; clips  ? web  / act  @ music",
-        placeholder_color = c.fgSub,
-        focus = true,
-        h = inputH,
-        grow = 0,
-        pad_x = 10,
-        bg = c.surface,
-        border = c.accent,
-        border_width = 1,
-        radius = Theme.radius,
-        color = c.fg,
-        font = Theme.fontUi(),
-        size = Theme.typeBody(),
-        selection_color = Theme.alpha(c.accent, 0.35),
-        on_change = function(t) setText(t) end,
-        on_submit = function()
-          if #rows > 0 then activateRow(rows[idx]) end
-        end,
-      }
+    if not richTranslator then
+      if L.editing then
+        query = input {
+          key = "launcher-input",
+          text = L.draft,
+          placeholder = "Weather city  ·  Enter to save, Esc to cancel",
+          placeholder_color = c.fgSub,
+          focus = true,
+          h = inputH,
+          grow = 0,
+          pad_x = 10,
+          bg = c.surface,
+          border = c.accent,
+          border_width = 1,
+          radius = Theme.radius,
+          color = c.fg,
+          font = Theme.fontUi(),
+          size = Theme.typeBody(),
+          selection_color = Theme.alpha(c.accent, 0.35),
+          on_change = function(t) L.draft = t end,
+          on_submit = function() commitCity() end,
+        }
+      else
+        local placeholder = richClip and "Search clipboard…  ·  Ctrl+Tab filters  ·  Ctrl+P pin"
+          or richStorage and "Filter files and folders…"
+          or "Search apps  ·  ; clips  % storage  ! translate  : port  / act"
+        local inputNode = input {
+          key = "launcher-input",
+          text = raw,
+          placeholder = placeholder,
+          placeholder_color = c.fgSub,
+          focus = true,
+          h = inputH,
+          grow = rich and 1 or 0,
+          shrink = rich and 1 or nil,
+          pad_x = 10,
+          bg = c.surface,
+          border = c.accent,
+          border_width = 1,
+          radius = Theme.radius,
+          color = c.fg,
+          font = Theme.fontUi(),
+          size = Theme.typeBody(),
+          selection_color = Theme.alpha(c.accent, 0.35),
+          on_change = function(t) setText(t) end,
+          on_submit = function()
+            if richClip then
+              Clipboard.activateSelected()
+            elseif richStorage then
+              Storage.submit()
+            elseif #rows > 0 then
+              activateRow(rows[idx])
+            end
+          end,
+        }
+        if rich then
+          query = row {
+            h = inputH, gap = 8, align = "center", w_frac = 1,
+            button {
+              key = "launcher-back",
+              w = inputH, h = inputH, pad_x = 0, align = "center", justify = "center",
+              bg = c.surface, hover_bg = Theme.hot(),
+              border = Theme.hairline(), border_width = 1,
+              radius = Theme.radius, cursor = "pointer", animate = Motion.fast,
+              on_click = function() backView() end,
+              text { "‹", size = 22, font = Theme.fontUi(), color = c.fg, lines = 1 },
+            },
+            inputNode,
+          }
+        else
+          query = inputNode
+        end
+      end
     end
 
     local listNode = nil
-    if not showRest then
+    if not showRest and not rich then
       listNode = list {
         items = rows,
         row = 40,
@@ -715,9 +859,12 @@ overlay {
         selected = idx,
         render = function(item, i)
           local selected = i == idx
-          local iconPath = item.kind == "app" and iconFor(item.app) or nil
+          local isApp = item.kind == "app"
+          local isBuiltin = item.kind == "builtin"
+          local isPort = item.kind == "port"
+          local iconPath = isApp and iconFor(item.app) or nil
           local color = item.kind == "hint" and c.fgSub or c.fg
-          local maxw = innerW - 16 - (item.kind == "app" and 30 or 0)
+          local maxw = innerW - 16 - ((isApp or isBuiltin or isPort) and 30 or 0)
           if maxw < 40 then maxw = 40 end
           local content = row {
             h = 40,
@@ -725,7 +872,7 @@ overlay {
             gap = 8,
             align = "center",
           }
-          if item.kind == "app" then
+          if isApp then
             if iconPath then
               content[#content + 1] = image {
                 key = "icon:" .. tostring(item.key), src = iconPath, w = 22, h = 22, fit = "contain",
@@ -733,12 +880,55 @@ overlay {
             else
               content[#content + 1] = row { w = 22, h = 22, radius = Theme.radius, bg = c.surface }
             end
+          elseif isBuiltin then
+            content[#content + 1] = row {
+              w = 22, h = 22, radius = Theme.radius, bg = c.surface,
+              align = "center", justify = "center",
+              text { item.glyph or "", font = Theme.fontIcons(), size = 14, color = c.accent, lines = 1 },
+            }
+          elseif isPort then
+            content[#content + 1] = row {
+              w = 22, h = 22, radius = Theme.radius, bg = c.surface,
+              align = "center", justify = "center",
+              text { "󰖟", font = Theme.fontIcons(), size = 13, color = c.accent, lines = 1 },
+            }
           end
-          content[#content + 1] = text {
-            item.name or "",
-            size = Theme.typeBody(), font = Theme.fontFor(item.name or ""),
-            color = color, lines = 1, elide = true, max_w = maxw,
-          }
+          if isPort then
+            content[#content + 1] = col {
+              gap = 0, grow = 1, shrink = 1,
+              text {
+                (item.name or "?") .. "  ·  pid " .. tostring(item.pid or "?"),
+                size = Theme.typeBody(), font = Theme.fontFor(item.name or ""),
+                color = color, lines = 1, elide = true,
+              },
+              text {
+                item.cmd ~= "" and item.cmd or ("listening on port " .. tostring(item.port or "")),
+                size = math.max(9, Theme.typeCaption() - 1),
+                font = Theme.fontUi(), color = c.fgSub, lines = 1, elide = true,
+              },
+            }
+            content[#content + 1] = text {
+              "quit", size = Theme.typeCaption(), font = Theme.fontUi(), color = c.fgSub, lines = 1,
+            }
+          elseif isBuiltin then
+            content[#content + 1] = col {
+              gap = 0, grow = 1, shrink = 1,
+              text {
+                item.name or "", size = Theme.typeBody(), font = Theme.fontFor(item.name or ""),
+                color = color, lines = 1, elide = true,
+              },
+              text {
+                item.generic or "Tanjun view", size = Theme.typeCaption(), font = Theme.fontUi(),
+                color = c.fgSub, lines = 1, elide = true,
+              },
+            }
+          else
+            content[#content + 1] = text {
+              item.name or "",
+              size = Theme.typeBody(), font = Theme.fontFor(item.name or ""),
+              color = color, lines = 1, elide = true, max_w = maxw,
+            }
+          end
           return stack {
             key = item.key,
             h = 40,
@@ -760,8 +950,14 @@ overlay {
 
     local cardBg = Theme.glass() and Theme.glassSurface() or c.bg
     local body
-    if showRest then
-      body = restCard(innerW, math.max(80, cardH - pad * 2 - inputH - Theme.gap))
+    if richClip then
+      body = Clipboard.renderBody { width = innerW, height = listH }
+    elseif richStorage then
+      body = Storage.renderBody { width = innerW, height = listH }
+    elseif richTranslator then
+      body = Translator.renderBody { width = innerW, height = listH, onBack = function() setText("") end }
+    elseif showRest then
+      body = restCard(innerW, math.max(80, listH))
     else
       body = listNode
     end
@@ -796,7 +992,20 @@ overlay {
   end,
 }
 
+local function openView(prefix)
+  if not Ui.launcher then
+    skipResetOnce = true
+    Ui.toggleLauncher()
+  end
+  activeView = "apps"
+  setText(prefix or "")
+end
+
 return {
   toggle = function() Ui.toggleLauncher() end,
   close = function() Ui.closeMenus() end,
+  openView = openView,
+  openStorage = function() openView("%") end,
+  openClipboard = function() openView(";") end,
+  openTranslator = function() openView("!") end,
 }

@@ -44,6 +44,21 @@ on("ping", function() return "ok" end)
 ---------------------------------------------------------------- summon and close
 
 on("toggleLauncher", function() Ui.toggleLauncher() end)
+on("openStorage", function()
+  local l = mod("launcher")
+  if l and l.openStorage then l.openStorage() end
+  return "ok"
+end)
+on("openClipboardView", function()
+  local l = mod("launcher")
+  if l and l.openClipboard then l.openClipboard() end
+  return "ok"
+end)
+on("openTranslator", function()
+  local l = mod("launcher")
+  if l and l.openTranslator then l.openTranslator() end
+  return "ok"
+end)
 on("toggleSidebar", function() Ui.toggleSidebar() end)
 on("toggleAudio", function() Ui.togglePopout("audio") end)
 on("toggleNetwork", function() Ui.togglePopout("network") end)
