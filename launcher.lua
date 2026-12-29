@@ -9,6 +9,7 @@ local Clipboard = require("clipboard")
 local Storage = require("storage")
 local Translator = require("translator")
 local Ports = require("port")
+local Layout = require("layout")
 
 local BUILTINS = {
   {
@@ -318,28 +319,37 @@ local function buildRows(raw)
   end
 
   local low = raw:lower()
+  local mapped = Layout.toLatin(raw)
+  local hasLayoutAlt = mapped ~= low
+  local function matchTier(hay)
+    if low == "" or hay:find(low, 1, true) then return 0, low end
+    if hasLayoutAlt and mapped ~= "" and hay:find(mapped, 1, true) then return 1, mapped end
+    return nil, nil
+  end
   for _, a in ipairs(apps.list or {}) do
     if a then
       local name = tostring(a.name or a.id or "")
       local id = tostring(a.id or name)
-      if low == "" or appHay(a):find(low, 1, true) then
+      local tier, qused = matchTier(appHay(a))
+      if tier then
         local count, last = launchInfo(id)
-        local prefix = (low ~= "" and name:lower():sub(1, #low) == low) and 1 or 0
+        local prefix = (qused ~= "" and name:lower():sub(1, #qused) == qused) and 1 or 0
         out[#out + 1] = {
           kind = "app", key = "app:" .. id, id = id, name = name, app = a,
-          count = count, last = last, prefix = prefix,
+          count = count, last = last, prefix = prefix, tier = tier,
         }
       end
     end
   end
   for _, b in ipairs(BUILTINS) do
     local hay = (b.name .. " " .. b.generic .. " " .. table.concat(b.keywords, " ")):lower()
-    if low == "" or hay:find(low, 1, true) then
-      local prefix = (low ~= "" and b.name:lower():sub(1, #low) == low) and 1 or 0
+    local tier, qused = matchTier(hay)
+    if tier then
+      local prefix = (qused ~= "" and b.name:lower():sub(1, #qused) == qused) and 1 or 0
       out[#out + 1] = {
         kind = "builtin", key = "builtin:" .. b.id, id = b.id, name = b.name,
         generic = b.generic, glyph = b.glyph, builtin = b,
-        count = 0, last = 0, prefix = prefix,
+        count = 0, last = 0, prefix = prefix, tier = tier,
       }
     end
   end
@@ -347,6 +357,7 @@ local function buildRows(raw)
     local xb = x.kind == "builtin"
     local yb = y.kind == "builtin"
     if xb ~= yb then return yb end
+    if (x.tier or 0) ~= (y.tier or 0) then return (x.tier or 0) < (y.tier or 0) end
     if x.count ~= y.count then return x.count > y.count end
     if x.last ~= y.last then return x.last > y.last end
     if x.prefix ~= y.prefix then return x.prefix > y.prefix end
