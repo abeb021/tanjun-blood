@@ -186,9 +186,9 @@ local function pick_edge(x, y, monitor, edge)
   if along > span * 2 / 3 then return vertical and "bottom" or "right" end
   local off
   if vertical then
-    off = edge == "left" and x > thick or (mw - x) > thick
+    if edge == "left" then off = x > thick else off = (mw - x) > thick end
   else
-    off = edge == "top" and y > thick or (mh - y) > thick
+    if edge == "top" then off = y > thick else off = (mh - y) > thick end
   end
   if not off then return edge end
   if vertical then return edge == "left" and "right" or "left" end
