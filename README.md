@@ -223,7 +223,8 @@ It does not modify your running session or overwrite existing `output.kdl` /
 `active_theme.lua` / `tanjun-colors.kdl`. After setup, start a new compositor
 session (or run `bloodshell run "$HOME/.local/share/tanjun-desktop"` /
 `tanjun-desktop`). Compositor config changes take effect on session start;
-`Super+Shift+R` runs `bloodshell reload` for the shell config. If you use a
+`Super+Shift+R` runs `bloodshell reload` for the shell config, or starts
+bloodshell if it is not running. If you use a
 custom `XDG_CONFIG_HOME`, adjust `~/.config/niri/tanjun-colors.kdl` in
 `compositors/niri/config/layout.kdl` and the `~/.config` output paths in
 `matugen/` accordingly.
