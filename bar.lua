@@ -648,13 +648,27 @@ local function bar_view(monitor)
 
   local mw = tonumber(monitor and monitor.width) or 1920
   local mh = tonumber(monitor and monitor.height) or 1080
+  -- A stack clamps a fixed child aligned at the start to the bar strip, which
+  -- used to cut the drag area down to the bar thickness on top and left bars
+  -- and made the pointer saturate to the opposite side. Center a double-size
+  -- area on the strip instead: it overflows to cover the whole monitor on every
+  -- edge, and the inverse transform below gives screen coordinates again.
+  local strip_w = vertical and thickness or mw
+  local strip_h = vertical and mh or thickness
+  local strip_x = (vertical and edge == "right") and (mw - strip_w) or 0
+  local strip_y = ((not vertical) and edge == "bottom") and (mh - strip_h) or 0
+  local drag_w, drag_h = mw * 2, mh * 2
+  local drag_x = (strip_w - drag_w) / 2
+  local drag_y = (strip_h - drag_h) / 2
   local function wrap(root)
     local drag = stack {
       key = "bar-drag-area",
-      w = mw, h = mh,
+      w = drag_w, h = drag_h,
+      align_self = "center",
+      valign = "center",
       on_drag = function(fx, fy, stage)
-        local gx = clamp(fx, 0, 1) * mw
-        local gy = clamp(fy, 0, 1) * mh
+        local gx = strip_x + clamp(fx, 0, 1) * drag_w + drag_x
+        local gy = strip_y + clamp(fy, 0, 1) * drag_h + drag_y
         if stage == "start" then
           Ui.closeMenus()
           Drag.monitor = monitor.name
@@ -681,13 +695,6 @@ local function bar_view(monitor)
         end
       end,
     }
-    if vertical then
-      drag.align_self = edge == "right" and "end" or "start"
-      drag.valign = "start"
-    else
-      drag.align_self = "start"
-      drag.valign = edge == "bottom" and "end" or "start"
-    end
     root.w_frac, root.h_frac = 1, 1
     root.opacity = Ui.barDragging and 0.25 or 1
     root.animate = Motion.fast
