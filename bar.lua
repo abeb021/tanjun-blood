@@ -600,6 +600,30 @@ local function bar_view(monitor)
     },
   }
 
+  local bt_available = bluetooth.available == true
+  local bt_enabled = bt_available and bluetooth.enabled == true
+  local bt_connected = false
+  if bt_enabled then
+    for _, d in ipairs(bluetooth.devices or {}) do
+      if d.connected == true then bt_connected = true break end
+    end
+  end
+  local bt_glyph = not bt_enabled and "󰂲" or (bt_connected and "󰂱" or "󰂯")
+  local bt_color = bt_connected and c.accent or (bt_enabled and c.fg or c.fgSub)
+  local bt_btn = make_button {
+    key = "bluetooth",
+    active = is_open("bluetooth"),
+    hover_name = "bluetooth",
+    pad_x = vertical and 0 or 5,
+    on_click = function() toggle_popup("bluetooth") end,
+    on_right_click = function()
+      if bluetooth.available then bluetooth.set_enabled(not bluetooth.enabled) end
+    end,
+    content = {
+      text { bt_glyph, font = Theme.fontIcons(), size = 13, color = bt_color, text_align = "center" },
+    },
+  }
+
   local notif_children = {
     text { Ui.dnd and "" or "", font = Theme.fontIcons(), size = 13, color = c.fg, text_align = "center" },
   }
@@ -725,6 +749,7 @@ local function bar_view(monitor)
     bottom[#bottom + 1] = stats_btn
     bottom[#bottom + 1] = audio_btn
     bottom[#bottom + 1] = net_btn
+    bottom[#bottom + 1] = bt_btn
     bottom[#bottom + 1] = notify_btn
     if battery_btn then bottom[#bottom + 1] = battery_btn end
     local content = stack { key = "bar-content", w_frac = 1, h_frac = 1, align = "stretch", valign = "stretch" }
@@ -752,6 +777,7 @@ local function bar_view(monitor)
   right[#right + 1] = stats_btn
   right[#right + 1] = audio_btn
   right[#right + 1] = net_btn
+  right[#right + 1] = bt_btn
   right[#right + 1] = notify_btn
   if battery_btn then right[#right + 1] = battery_btn end
   root[#root + 1] = bar_layout {

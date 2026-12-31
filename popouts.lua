@@ -50,7 +50,26 @@ local M = { vpn = vpn }
 local traySel = state { id = "", monitor = "", name = "" }
 local cal = state { year = 1970, month = 1 }
 local pw = state { path = "", name = "", value = "" }
-local popSel = state { audio = 0, network = 0 }
+local popSel = state { audio = 0, network = 0, bluetooth = 0 }
+local btErr = state { msg = "" }
+local btErrSub = nil
+
+local function bt_watch(on)
+  if on and not btErrSub then
+    btErrSub = bluetooth.on("error", function(msg)
+      btErr.msg = tostring(msg or "")
+    end)
+  elseif not on and btErrSub then
+    pcall(btErrSub.stop, btErrSub)
+    btErrSub = nil
+  end
+end
+
+local function bt_stop_scan()
+  if bluetooth.available and bluetooth.enabled and bluetooth.discovering then
+    bluetooth.scan(false)
+  end
+end
 
 local WEEKDAYS = { "Mo", "Tu", "We", "Th", "Fr", "Sa", "Su" }
 local MONTHS = {
@@ -142,7 +161,7 @@ function M.openTray(item, monitorName)
   tray.open_menu(id)
 end
 
-watch(function() return Ui.popout end, function(p)
+watch(function() return Ui.popout end, function(p, prev)
   if p ~= "tray" then clear_tray() end
   if p ~= "network" then clear_pw() end
   if p == "clock" then sync_calendar() end
@@ -150,6 +169,19 @@ watch(function() return Ui.popout end, function(p)
   if p == "network" then popSel.network = 0 end
   if p == "network" and network.available and network.enabled and not network.busy then
     network.scan()
+  end
+  if p == "bluetooth" then
+    popSel.bluetooth = 0
+    btErr.msg = ""
+    bt_watch(true)
+    timer(40, function()
+      if Ui.popout == "bluetooth" and bluetooth.available and bluetooth.enabled and not bluetooth.discovering then
+        bluetooth.scan(true)
+      end
+    end)
+  else
+    bt_watch(false)
+    if prev == "bluetooth" then bt_stop_scan() end
   end
   if p ~= "" and p ~= "tray" and Ui.popoutAnchor == "" then
     Ui.popoutAnchor = p
@@ -779,8 +811,10 @@ local function network_pop(monitor, c)
     key = "network-switch",
     on = network.enabled == true,
     on_toggle = function(on) network.set_enabled(on == true) end,
+    radius = Theme.radius,
     color = c.accent,
-    track = Theme.hairline(),
+    track = c.surfaceHover,
+    knob_color = network.enabled and c.bg or c.fg,
   }
   content[#content + 1] = head("WI-FI", status, extras, c)
 
@@ -877,6 +911,171 @@ local function network_pop(monitor, c)
   for i = 2, #content do rows[#rows + 1] = content[i] end
   list[#list + 1] = rows
   return card("network", { scroll { max_h = 416, list } })
+end
+
+---------------------------------------------------------------- bluetooth
+
+local function bt_icon(d)
+  local low = (tostring(d.icon or "") .. " " .. tostring(d.name or "")):lower()
+  if low:find("headset", 1, true) or low:find("headphone", 1, true) then return "󰋋" end
+  if low:find("keyboard", 1, true) then return "󰌌" end
+  if low:find("mouse", 1, true) then return "󰍽" end
+  if low:find("phone", 1, true) then return "󰏲" end
+  if low:find("speaker", 1, true) or low:find("audio", 1, true) then return "󰓃" end
+  return d.connected == true and "󰂱" or "󰂯"
+end
+
+local function bt_action(d)
+  if d.pairing == true then return "CANCEL", "warning" end
+  if d.busy == true then return "WORKING", "sub" end
+  if d.connected == true then return "DISCONNECT", "danger" end
+  if d.paired == true then return "CONNECT", "accent" end
+  return "PAIR", "accent"
+end
+
+local function bt_run(d)
+  if type(d) ~= "table" then return end
+  local id = tostring(d.id or "")
+  if id == "" then return end
+  btErr.msg = ""
+  if d.pairing == true then
+    bluetooth.cancel_pair(id)
+  elseif d.busy == true then
+    return
+  elseif d.connected == true then
+    bluetooth.disconnect(id)
+  elseif d.paired == true then
+    bluetooth.connect(id)
+  else
+    bluetooth.pair(id)
+  end
+end
+
+local function bluetooth_pop(monitor, c)
+  local available = bluetooth.available == true
+  local enabled = bluetooth.enabled == true
+  local discovering = bluetooth.discovering == true
+  local devices = bluetooth.devices or {}
+  local content = {}
+  local status = ""
+  if not available then
+    status = "NO ADAPTER"
+  elseif not enabled then
+    status = "OFF"
+  elseif discovering then
+    status = "SCANNING"
+  else
+    for _, d in ipairs(devices) do
+      if d.connected == true then
+        local n = (d.name ~= nil and tostring(d.name) ~= "") and tostring(d.name) or tostring(d.address or "")
+        status = n
+        break
+      end
+    end
+  end
+
+  local extras = {}
+  if available then
+    extras[#extras + 1] = chip {
+      key = "bluetooth-scan",
+      label = discovering and "STOP" or "SCAN",
+      active = discovering,
+      on_click = function()
+        if not bluetooth.enabled then return end
+        btErr.msg = ""
+        bluetooth.scan(not (bluetooth.discovering == true))
+      end,
+    }
+  end
+  extras[#extras + 1] = switch {
+    key = "bluetooth-switch",
+    on = enabled,
+    on_toggle = function(on)
+      btErr.msg = ""
+      bluetooth.set_enabled(on == true)
+    end,
+    radius = Theme.radius,
+    color = c.accent,
+    track = c.surfaceHover,
+    knob_color = enabled and c.bg or c.fg,
+  }
+  content[#content + 1] = head("BLUETOOTH", status, extras, c)
+
+  local err = tostring(btErr.msg or "")
+  if err ~= "" then
+    content[#content + 1] = row {
+      key = "bluetooth-error",
+      pad = 10,
+      gap = 8,
+      align = "center",
+      radius = Theme.radius,
+      bg = Theme.alpha(c.critical, 0.12),
+      border = c.critical,
+      border_width = 1,
+      text { "!", size = 12, weight = 700, color = c.critical },
+      text { err, size = 11, color = c.critical, grow = 1, shrink = 1, lines = 2 },
+    }
+  end
+
+  if not available then
+    content[#content + 1] = empty_state("NO BLUETOOTH ADAPTER", nil, c)
+  elseif not enabled then
+    content[#content + 1] = empty_state("BLUETOOTH IS OFF", nil, c)
+  elseif #devices == 0 then
+    content[#content + 1] = empty_state(discovering and "SCANNING" or "NO DEVICES", nil, c)
+  else
+    local selected = tonumber(popSel.bluetooth) or 0
+    selected = selected % #devices
+    for i, d in ipairs(devices) do
+      local id = tostring(d.id or "")
+      local connected = d.connected == true
+      local paired = d.paired == true
+      local pairing = d.pairing == true
+      local busy = d.busy == true
+      local name = (d.name ~= nil and tostring(d.name) ~= "") and tostring(d.name) or tostring(d.address or "Unknown device")
+      local bits = {}
+      if connected then bits[#bits + 1] = "connected"
+      elseif paired then bits[#bits + 1] = "paired" end
+      if pairing then bits[#bits + 1] = "pairing…" end
+      if busy then bits[#bits + 1] = "working…" end
+      local bat = tonumber(d.battery)
+      if bat then bits[#bits + 1] = string.format("%d%% battery", round(bat)) end
+      local addr = tostring(d.address or "")
+      if addr ~= "" and addr ~= name then bits[#bits + 1] = addr end
+      local action, tone = bt_action(d)
+      local action_color = tone == "danger" and c.critical
+        or (tone == "warning" and c.warning or (tone == "sub" and c.fgSub or c.accent))
+      content[#content + 1] = pop_row {
+        key = "bt-" .. (id ~= "" and id or tostring(i)),
+        icon = bt_icon(d),
+        label = name,
+        sub = table.concat(bits, "  ·  "),
+        active = connected or (i - 1) == selected,
+        dimmed = busy,
+        clickable = not busy,
+        on_click = function() bt_run(d) end,
+        trailing = row {
+          w = 96, shrink = 0, align = "center", justify = "end",
+          text {
+            action,
+            size = math.max(9, Theme.typeCaption() - 1),
+            weight = 600,
+            tracking = 1,
+            color = action_color,
+          },
+        },
+      }
+    end
+  end
+
+  local list = col { gap = 10 }
+  if content[1] then list[#list + 1] = content[1] end
+  if #content > 1 then
+    local rows = col { gap = 4 }
+    for i = 2, #content do rows[#rows + 1] = content[i] end
+    list[#list + 1] = rows
+  end
+  return card("bluetooth", { scroll { max_h = 416, list } })
 end
 
 ---------------------------------------------------------------- notifications
@@ -1259,6 +1458,30 @@ declare_popup("network", {
   end,
   view = function(monitor)
     return network_pop(monitor, Theme.colors())
+  end,
+})
+
+declare_popup("bluetooth", {
+  anchor_to = "bluetooth",
+  align = "end",
+  width = 320,
+  on_key = function(key)
+    if key == "Escape" then close_popup()
+    else
+      local devices = bluetooth.devices or {}
+      if #devices == 0 then return end
+      if key == "Down" or key == "j" then
+        popSel.bluetooth = ((tonumber(popSel.bluetooth) or 0) + 1) % #devices
+      elseif key == "Up" or key == "k" then
+        popSel.bluetooth = ((tonumber(popSel.bluetooth) or 0) - 1 + #devices) % #devices
+      elseif key == "Return" or key == "KP_Enter" or key == "space" then
+        local d = devices[((tonumber(popSel.bluetooth) or 0) % #devices) + 1]
+        if d then bt_run(d) end
+      end
+    end
+  end,
+  view = function(monitor)
+    return bluetooth_pop(monitor, Theme.colors())
   end,
 })
 
