@@ -781,11 +781,34 @@ function M.activate()
   Ui.closeMenus()
 end
 
-function M.clickTile(pos)
+local lastClickPos, lastClickAt = nil, 0
+
+function M.select(pos)
   local hits = results()
   if #hits == 0 then return end
   E.index = clamp(tonumber(pos) or 1, 1, #hits)
-  M.activate()
+end
+
+function M.clickTile(pos)
+  local hits = results()
+  if #hits == 0 then return end
+  local p = clamp(tonumber(pos) or 1, 1, #hits)
+  local now = time.now()
+  if lastClickPos == p and (now - lastClickAt) <= 0.45 then
+    E.index = p
+    lastClickPos, lastClickAt = nil, 0
+    M.activate()
+  else
+    E.index = p
+    lastClickPos, lastClickAt = p, now
+  end
+end
+
+function M.pinTile(pos)
+  local hits = results()
+  if #hits == 0 then return end
+  E.index = clamp(tonumber(pos) or 1, 1, #hits)
+  M.toggleFavorite()
 end
 
 local lastCols = 12
@@ -895,14 +918,19 @@ local function itemHeight(item)
   return TILE_ROW_H
 end
 
--- Virtualized grid with a persistent scrollbar: like the built-in list, but it also tracks
--- the scroll offset so the thumb stays visible while the pointer wheel or selection moves.
+-- Virtualized grid with a draggable scrollbar: like the built-in list, but it also tracks
+-- the scroll offset so the thumb stays visible while the pointer wheel, drag or selection moves.
 local emojiGrid = component(function(p)
   local m = remember(function()
-    return { first = 0, moved = state { n = 0 }, scroll = state { y = 0 } }
+    return {
+      first = 0,
+      moved = state { n = 0 },
+      scroll = state { y = 0 },
+      drag = { active = false, startY = 0, startScroll = 0 },
+    }
   end)
   local _ = m.moved.n
-  local scrollY = m.scroll.y
+  local scrollY = tonumber(m.scroll.y) or 0
   local n, gap, tall = #p.items, p.gap or 0, p.row
   local top, least = { 0 }, nil
   for i = 1, n do
@@ -914,24 +942,30 @@ local emojiGrid = component(function(p)
   local step = (least or 1) + gap
   local viewH = math.min(p.h, contentH)
   local maxScroll = math.max(contentH - p.h, 0)
+  local reveal = p.selected and top[p.selected + 1] and { top[p.selected], top[p.selected + 1] - top[p.selected] - gap } or nil
+  local at = reveal and reveal[1]
+  local from = math.max(0, math.min(scrollY, maxScroll))
+  if at and at ~= m.at then
+    from = math.min(math.max(from, at + reveal[2] - p.h), at)
+    from = math.max(0, math.min(from, maxScroll))
+    if math.abs(from - scrollY) > 0.01 then
+      m.scroll.y = from
+      m.moved.n = m.moved.n + 1
+    end
+  end
+  m.at = at
+  scrollY = from
+  m.first = math.floor(from / step) * step
   local out = {
-    h = viewH, w = p.w, grow = p.grow, scroll_step = step,
+    h = viewH, w = p.w, grow = p.grow, scroll_step = 1,
     on_scroll = function(y)
-      m.first = math.floor(y / step) * step
-      m.scroll.y = y
+      local v = math.max(0, math.min(tonumber(y) or 0, maxScroll))
+      m.first = math.floor(v / step) * step
+      m.scroll.y = v
       m.moved.n = m.moved.n + 1
     end,
-    reveal = p.selected and top[p.selected + 1] and { top[p.selected], top[p.selected + 1] - top[p.selected] - gap } or nil,
+    reveal = n > 0 and { from, p.h } or nil,
   }
-  local from = m.first
-  local at = out.reveal and out.reveal[1]
-  if at and at ~= m.at then
-    from = math.min(math.max(from, at + out.reveal[2] - p.h), at)
-    m.scroll.y = math.max(0, math.min(from, maxScroll))
-  end
-  from = math.max(math.min(from, contentH - p.h), 0)
-  m.at = at
-  m.first = math.floor(from / step) * step
   local first = 1
   while first < n and top[first + 1] <= from do first = first + 1 end
   out[#out + 1] = { t = "row", h = top[first] or 0 }
@@ -951,32 +985,79 @@ local emojiGrid = component(function(p)
   if last < n then out[#out + 1] = { t = "row", h = contentH - top[last + 1] } end
   local scrollNode = scroll(out)
   if contentH <= p.h + 0.5 or viewH <= 0 then return scrollNode end
+
   local trackH = math.max(8, viewH - 8)
   local thumbH = math.max(24, math.floor(trackH * p.h / contentH))
   local maxThumbY = math.max(0, trackH - thumbH)
-  local y = math.max(0, math.min(scrollY, maxScroll))
-  local thumbY = maxThumbY > 0 and math.floor((y / math.max(maxScroll, 1)) * maxThumbY) or 0
+  local thumbY = maxThumbY > 0 and math.floor((scrollY / math.max(maxScroll, 1)) * maxThumbY) or 0
+  local drag = m.drag
+  local function setScroll(y)
+    local v = math.max(0, math.min(y, maxScroll))
+    if math.abs(v - (tonumber(m.scroll.y) or 0)) > 0.01 then
+      m.scroll.y = v
+      m.moved.n = m.moved.n + 1
+    end
+  end
+  local function trackPoint(yNorm)
+    return math.max(0, math.min((tonumber(yNorm) or 0) * viewH - 4, trackH))
+  end
+  local function onBarDrag(x, y, stage)
+    local yn = tonumber(y) or 0
+    if stage == "start" then
+      local current = math.max(0, math.min(tonumber(m.scroll.y) or 0, maxScroll))
+      local pt = trackPoint(yn)
+      if not (pt >= thumbY and pt <= thumbY + thumbH) and maxThumbY > 0 then
+        local targetThumb = math.max(0, math.min(pt - thumbH / 2, maxThumbY))
+        current = (targetThumb / maxThumbY) * maxScroll
+        setScroll(current)
+      end
+      drag.active = true
+      drag.startY = yn
+      drag.startScroll = current
+    elseif drag.active and stage == "move" then
+      if maxThumbY > 0 then
+        local dy = (yn - drag.startY) * viewH
+        setScroll(drag.startScroll + dy * (maxScroll / maxThumbY))
+      end
+    elseif stage == "end" then
+      drag.active = false
+    end
+  end
+  local function onBarWheel(steps)
+    setScroll((tonumber(m.scroll.y) or 0) + (tonumber(steps) or 0) * 60)
+  end
   return stack {
     w = p.w,
     h = viewH,
     align = "start",
     justify = "start",
     scrollNode,
-    row {
-      x = p.w - 4,
-      y = 4,
-      w = 3,
-      h = trackH,
-      radius = 2,
-      bg = Theme.alpha(Theme.colors().fg, 0.08),
-    },
-    row {
-      x = p.w - 4,
-      y = 4 + thumbY,
-      w = 3,
-      h = thumbH,
-      radius = 2,
-      bg = Theme.alpha(Theme.colors().fg, 0.38),
+    stack {
+      key = "emoji-scrollbar",
+      x = p.w - GRID_RESERVE,
+      y = 0,
+      w = GRID_RESERVE,
+      h = viewH,
+      bg = "transparent",
+      cursor = "grab",
+      on_drag = onBarDrag,
+      on_wheel = onBarWheel,
+      row {
+        x = GRID_RESERVE - 4,
+        y = 4,
+        w = 4,
+        h = trackH,
+        radius = 2,
+        bg = Theme.alpha(Theme.colors().fg, 0.10),
+      },
+      row {
+        x = GRID_RESERVE - 4,
+        y = 4 + thumbY,
+        w = 4,
+        h = thumbH,
+        radius = 2,
+        bg = Theme.alpha(Theme.colors().fg, 0.42),
+      },
     },
   }
 end)
@@ -1140,6 +1221,7 @@ function M.renderBody(opts)
               cursor = "pointer",
               animate = Motion.fast,
               on_click = function() M.clickTile(tile.pos) end,
+              on_right_click = function() M.pinTile(tile.pos) end,
               text {
                 glyph,
                 size = 23,
