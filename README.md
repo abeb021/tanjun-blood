@@ -170,12 +170,12 @@ category with monochrome symbols last. Search by name, keyword, slang or
 `:shortcode:`; matching covers exact/prefix/word hits, fuzzy subsequences and
 one-edit typos. `Tab`/`Shift+Tab` (or `Ctrl+F`/`Ctrl+B`) move sideways,
 `Up`/`Down` keep the column, `PageUp`/`PageDown` move a page, the mouse wheel
-and right-hand scrollbar scroll the grid, `Enter` copies the selected glyph,
-`Ctrl+P` pins favorites and `Ctrl+T` cycles the six skin tones. On an empty
-query favorites form their own section above recent picks and the rest of the
-catalog. Click selects a tile (double-click copies it, right-click toggles its
-favorite) and the scrollbar thumb can be dragged. Favorites, recents and skin
-tone persist in `$XDG_STATE_HOME/tanjun/emoji.json`.
+and right-hand scrollbar scroll the grid, `Enter` or a click copies the glyph,
+and `Ctrl+T` cycles the six skin tones. On an empty query favorites form their
+own section above recent picks and the rest of the catalog. Hovering selects a
+tile, clicking copies it, and right-clicking (or `Ctrl+P`) pins or unpins it.
+The scrollbar thumb can be dragged (clicking the track jumps). Favorites,
+recents and skin tone persist in `$XDG_STATE_HOME/tanjun/emoji.json`.
 
 ### Themes and appearance
 

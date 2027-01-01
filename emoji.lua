@@ -781,8 +781,6 @@ function M.activate()
   Ui.closeMenus()
 end
 
-local lastClickPos, lastClickAt = nil, 0
-
 function M.select(pos)
   local hits = results()
   if #hits == 0 then return end
@@ -790,24 +788,12 @@ function M.select(pos)
 end
 
 function M.clickTile(pos)
-  local hits = results()
-  if #hits == 0 then return end
-  local p = clamp(tonumber(pos) or 1, 1, #hits)
-  local now = time.now()
-  if lastClickPos == p and (now - lastClickAt) <= 0.45 then
-    E.index = p
-    lastClickPos, lastClickAt = nil, 0
-    M.activate()
-  else
-    E.index = p
-    lastClickPos, lastClickAt = p, now
-  end
+  M.select(pos)
+  M.activate()
 end
 
 function M.pinTile(pos)
-  local hits = results()
-  if #hits == 0 then return end
-  E.index = clamp(tonumber(pos) or 1, 1, #hits)
+  M.select(pos)
   M.toggleFavorite()
 end
 
@@ -944,27 +930,28 @@ local emojiGrid = component(function(p)
   local maxScroll = math.max(contentH - p.h, 0)
   local reveal = p.selected and top[p.selected + 1] and { top[p.selected], top[p.selected + 1] - top[p.selected] - gap } or nil
   local at = reveal and reveal[1]
-  local from = math.max(0, math.min(scrollY, maxScroll))
+  local from = m.first
   if at and at ~= m.at then
     from = math.min(math.max(from, at + reveal[2] - p.h), at)
     from = math.max(0, math.min(from, maxScroll))
+    m.seek = from
     if math.abs(from - scrollY) > 0.01 then
       m.scroll.y = from
       m.moved.n = m.moved.n + 1
     end
   end
+  from = math.max(0, math.min(from, maxScroll))
   m.at = at
-  scrollY = from
   m.first = math.floor(from / step) * step
   local out = {
-    h = viewH, w = p.w, grow = p.grow, scroll_step = 1,
+    h = viewH, w = p.w, grow = p.grow, scroll_step = step,
     on_scroll = function(y)
       local v = math.max(0, math.min(tonumber(y) or 0, maxScroll))
       m.first = math.floor(v / step) * step
       m.scroll.y = v
       m.moved.n = m.moved.n + 1
     end,
-    reveal = n > 0 and { from, p.h } or nil,
+    reveal = m.seek and { m.seek, p.h } or nil,
   }
   local first = 1
   while first < n and top[first + 1] <= from do first = first + 1 end
@@ -989,12 +976,15 @@ local emojiGrid = component(function(p)
   local trackH = math.max(8, viewH - 8)
   local thumbH = math.max(24, math.floor(trackH * p.h / contentH))
   local maxThumbY = math.max(0, trackH - thumbH)
-  local thumbY = maxThumbY > 0 and math.floor((scrollY / math.max(maxScroll, 1)) * maxThumbY) or 0
+  local barY = math.max(0, math.min(tonumber(m.scroll.y) or 0, maxScroll))
+  local thumbY = maxThumbY > 0 and math.floor((barY / math.max(maxScroll, 1)) * maxThumbY) or 0
   local drag = m.drag
   local function setScroll(y)
     local v = math.max(0, math.min(y, maxScroll))
     if math.abs(v - (tonumber(m.scroll.y) or 0)) > 0.01 then
       m.scroll.y = v
+      m.first = math.floor(v / step) * step
+      m.seek = v
       m.moved.n = m.moved.n + 1
     end
   end
@@ -1222,6 +1212,7 @@ function M.renderBody(opts)
               animate = Motion.fast,
               on_click = function() M.clickTile(tile.pos) end,
               on_right_click = function() M.pinTile(tile.pos) end,
+              on_hover = function(inside) if inside then M.select(tile.pos) end end,
               text {
                 glyph,
                 size = 23,
