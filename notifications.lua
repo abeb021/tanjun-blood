@@ -338,3 +338,40 @@ toast_stack {
     return toastCard(n, colors())
   end,
 }
+
+---------------------------------------------------------------- low battery
+
+-- Warn once when the battery drops to 15% or lower while discharging; re-arm after
+-- charging or climbing back above the threshold.
+local LOW_BATTERY = 15
+local lowBatteryArmed = true
+local function batteryLow()
+  if battery.available ~= true then return false end
+  local pct = tonumber(battery.percent) or 0
+  if battery.charging == true or pct > LOW_BATTERY then return false end
+  return true
+end
+local function checkLowBattery()
+  local low = batteryLow()
+  if low then
+    if lowBatteryArmed then
+      lowBatteryArmed = false
+      local pct = math.floor((tonumber(battery.percent) or 0) + 0.5)
+      pcall(exec, {
+        "notify-send", "-a", "Tanjun", "-u", "normal", "-t", "10000",
+        "-i", "battery-caution", "Battery low",
+        string.format("%d%% remaining. Plug in your charger.", pct),
+      })
+    end
+  else
+    lowBatteryArmed = true
+  end
+end
+watch(function()
+  if battery.available ~= true then return "none" end
+  local pct = tonumber(battery.percent) or 0
+  return string.format("%s:%d:%s", tostring(battery.charging == true), math.floor(pct + 0.5), tostring(battery.plugged == true))
+end, function()
+  checkLowBattery()
+end)
+timer(250, checkLowBattery)

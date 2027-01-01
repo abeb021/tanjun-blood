@@ -121,7 +121,8 @@ agent, idle management and scheduled night light. The bar itself is draggable
 to any screen edge and tiled windows resize with it. Everything is rendered on
 the GPU through bloodshell's native Vulkan/OpenGL ES backend, with one process
 per Wayland display; keybinds, autostart and window/layer rules match niri and
-Hyprland.
+Hyprland. A desktop notification warns once when the battery drops to 15%
+while discharging.
 
 ### Launcher
 
