@@ -9,6 +9,7 @@ local Clipboard = require("clipboard")
 local Storage = require("storage")
 local Translator = require("translator")
 local Ports = require("port")
+local Emoji = require("emoji")
 local Layout = require("layout")
 
 local BUILTINS = {
@@ -26,6 +27,11 @@ local BUILTINS = {
     id = "translator", name = "Translator", generic = "Translate text",
     keywords = { "translate", "translation", "language", "languages" },
     glyph = "󰗊", prefix = "!",
+  },
+  {
+    id = "emoji", name = "Emoji", generic = "Search emoji by name or :shortcode:",
+    keywords = { "emoji", "emojis", "smiley", "smileys", "smile", "reaction", "reactions", "icon", "icons" },
+    glyph = "😀", prefix = "+",
   },
 }
 
@@ -45,6 +51,7 @@ local function modeOf(raw)
   if ch == ";" then return "clip" end
   if ch == "%" then return "storage" end
   if ch == "!" then return "translator" end
+  if ch == "+" then return "emoji" end
   if ch == ":" then return "port" end
   if ch == "?" then return "web" end
   if ch == "/" then return "act" end
@@ -131,6 +138,7 @@ local function resetOnOpen()
   activeView = "apps"
   Ports.clear()
   Translator.clear()
+  Emoji.clear()
   L.text = ""
   L.index = 1
   L.browse = false
@@ -282,6 +290,7 @@ local function buildRows(raw)
       { id = "clipboard", name = "clipboard" },
       { id = "storage", name = "storage" },
       { id = "translator", name = "translator" },
+      { id = "emoji", name = "emoji" },
       { id = "sidebar", name = "system" },
       { id = "settings", name = "settings" },
     }
@@ -395,6 +404,8 @@ local function runAction(id)
     if setText then setText("%") end
   elseif id == "translator" then
     if setText then setText("!") end
+  elseif id == "emoji" then
+    if setText then setText("+") end
   elseif id == "sidebar" then
     close()
     Ui.toggleSidebar()
@@ -477,9 +488,11 @@ setText = function(t)
 
   local view = mode == "clip" and "clip"
     or (mode == "storage" and "storage"
-    or (mode == "translator" and "translator" or "apps"))
+    or (mode == "translator" and "translator"
+    or (mode == "emoji" and "emoji" or "apps")))
   if view ~= activeView then
-    if activeView == "translator" then Translator.clear() end
+    if activeView == "translator" then Translator.clear()
+    elseif activeView == "emoji" then Emoji.clear() end
     activeView = view
     if view == "clip" then
       Clipboard.open()
@@ -487,12 +500,16 @@ setText = function(t)
       Storage.open()
     elseif view == "translator" then
       Translator.open(tostring(t or ""):sub(2))
+    elseif view == "emoji" then
+      Emoji.open()
     end
   end
   if mode == "clip" then
     Clipboard.setQuery(tostring(t or ""):sub(2))
   elseif mode == "storage" then
     Storage.setQuery(tostring(t or ""):sub(2))
+  elseif mode == "emoji" then
+    Emoji.setQuery(tostring(t or ""):sub(2))
   elseif mode == "port" then
     Ports.lookup(tostring(t or ""):sub(2))
   else
@@ -525,6 +542,9 @@ local function nudge(dir)
     Storage.move(dir)
     return
   elseif mode == "translator" then
+    return
+  elseif mode == "emoji" then
+    Emoji.moveVertical(dir)
     return
   end
   if raw == "" and not L.browse and mode == "apps" then
@@ -683,7 +703,7 @@ local function restCard(innerW, restH)
   local hints = row { gap = 16, align = "center", wrap = true }
   for _, h in ipairs {
     { "↓", "apps" }, { "=", "calc" }, { ";", "clips" }, { "%", "storage" },
-    { "!", "translate" }, { ":", "port" }, { "?", "web" }, { "/", "act" }, { "@", "music" },
+    { "!", "translate" }, { "+", "emoji" }, { ":", "port" }, { "?", "web" }, { "/", "act" }, { "@", "music" },
   } do
     hints[#hints + 1] = row {
       gap = 6,
@@ -716,6 +736,26 @@ overlay {
         -- consumed: cancelled a confirmation or climbed one folder
       else
         Ui.closeMenus()
+      end
+    elseif mode == "emoji" then
+      if key == "Down" then
+        Emoji.moveVertical(1)
+      elseif key == "Up" then
+        Emoji.moveVertical(-1)
+      elseif key == "Tab" or key == "Right" or key == "ctrl+f" then
+        Emoji.moveHorizontal(1)
+      elseif key == "shift+Tab" or key == "Left" or key == "ctrl+b" then
+        Emoji.moveHorizontal(-1)
+      elseif key == "PageDown" then
+        Emoji.movePage(1)
+      elseif key == "PageUp" then
+        Emoji.movePage(-1)
+      elseif key == "ctrl+p" then
+        Emoji.toggleFavorite()
+      elseif key == "ctrl+t" then
+        Emoji.cycleTone(1)
+      elseif key == "ctrl+Return" or key == "ctrl+KP_Enter" then
+        Emoji.activate()
       end
     elseif key == "Down" or key == "Tab" then
       nudge(1)
@@ -754,8 +794,9 @@ overlay {
     local richClip = mode == "clip"
     local richStorage = mode == "storage"
     local richTranslator = mode == "translator"
+    local richEmoji = mode == "emoji"
     local richTop = richClip or richStorage
-    local rich = richClip or richStorage or richTranslator
+    local rich = richClip or richStorage or richTranslator or richEmoji
     local showRest = raw == "" and not L.browse
     local rows = {}
     if not showRest and not rich then rows = buildRows(raw) end
@@ -771,8 +812,9 @@ overlay {
     local pad = Theme.pad
     local inputH = richTop and 34 or 32
     local maxCardH = math.max(220, monitor.height - 32)
-    local cardW = rich and math.min(920, math.max(300, monitor.width - 32))
-      or math.min(560, math.max(260, monitor.width - 32))
+    local cardW = richEmoji and math.min(780, math.max(300, monitor.width - 32))
+      or (rich and math.min(920, math.max(300, monitor.width - 32))
+      or math.min(560, math.max(260, monitor.width - 32)))
     local cardH
     if rich then
       cardH = math.min(640, maxCardH)
@@ -781,10 +823,10 @@ overlay {
     end
     if cardH < 1 then cardH = 1 end
     local innerW = cardW - pad * 2
-    local listH = math.max(40, cardH - pad * 2 - (richTranslator and 0 or (inputH + Theme.gap)))
+    local listH = math.max(40, cardH - pad * 2 - ((richTranslator or richEmoji) and 0 or (inputH + Theme.gap)))
 
     local query
-    if not richTranslator then
+    if not richTranslator and not richEmoji then
       if L.editing then
         query = input {
           key = "launcher-input",
@@ -809,7 +851,7 @@ overlay {
       else
         local placeholder = richClip and "Search clipboard…  ·  Ctrl+Tab filters  ·  Ctrl+P pin"
           or richStorage and "Filter files and folders…"
-          or "Search apps  ·  ; clips  % storage  ! translate  : port  / act"
+          or "Search apps  ·  ; clips  % storage  ! translate  + emoji  : port  / act"
         local inputNode = input {
           key = "launcher-input",
           text = raw,
@@ -895,7 +937,12 @@ overlay {
             content[#content + 1] = row {
               w = 22, h = 22, radius = Theme.radius, bg = c.surface,
               align = "center", justify = "center",
-              text { item.glyph or "", font = Theme.fontIcons(), size = 14, color = c.accent, lines = 1 },
+              text {
+                item.glyph or "",
+                font = item.id == "emoji" and Theme.fontUi() or Theme.fontIcons(),
+                size = item.id == "emoji" and 15 or 14,
+                color = c.accent, lines = 1,
+              },
             }
           elseif isPort then
             content[#content + 1] = row {
@@ -967,6 +1014,8 @@ overlay {
       body = Storage.renderBody { width = innerW, height = listH }
     elseif richTranslator then
       body = Translator.renderBody { width = innerW, height = listH, onBack = function() setText("") end }
+    elseif richEmoji then
+      body = Emoji.renderBody { width = innerW, height = listH, onBack = function() setText("") end }
     elseif showRest then
       body = restCard(innerW, math.max(80, listH))
     else
@@ -1019,4 +1068,5 @@ return {
   openStorage = function() openView("%") end,
   openClipboard = function() openView(";") end,
   openTranslator = function() openView("!") end,
+  openEmoji = function() openView("+") end,
 }

@@ -126,10 +126,10 @@ Hyprland.
 ### Launcher
 
 One field searches apps, files and the views below, with launch counts and
-recency shaping the list. Built-in entries for `storage`, `clipboard` and
-`translator` sit at the end of app search like ordinary apps. The launcher also
-recognizes text typed with the Russian ЙЦУКЕН layout: `ыещкфпу` finds `storage`
-after normal matches.
+recency shaping the list. Built-in entries for `storage`, `clipboard`,
+`translator` and `emoji` sit at the end of app search like ordinary apps. The
+launcher also recognizes text typed with the Russian ЙЦУКЕН layout: `ыещкфпу`
+finds `storage` after normal matches.
 
 | Input | What it gives you |
 |---|---|
@@ -137,6 +137,7 @@ after normal matches.
 | `;` | Clipboard history with search, filters and previews |
 | `%` | Interactive storage chart with Trash |
 | `!` | Side-by-side translator |
+| `+` | Emoji picker with search, favorites and skin tones |
 | `:3000` | The program listening on that port; Enter quits it |
 | `?` | Web search or URL |
 | `/` | Session actions: lock, logout, reboot, shutdown, DND, settings, views |
@@ -145,7 +146,7 @@ after normal matches.
 The empty state is a rest card with clock, weather, media transport and a
 compact map of the modes.
 
-### Clipboard, storage and translator
+### Clipboard, storage, translator and emoji
 
 **Clipboard** keeps the last clips with filter tabs for All, Pinned, Links,
 Code and Images. Code previews are syntax-highlighted; links get an open
@@ -163,6 +164,17 @@ with confirmation via `scripts/tanjun-storage.py`.
 **Translator** shows source text on the left and the translation on the right,
 auto-detects the source language, cycles target languages, updates as you
 type, and copies the result with `Ctrl+Enter`.
+
+**Emoji** (`+`) opens a scrollable grid of about 2,000 emoji, ordered by
+category with monochrome symbols last. Search by name, keyword, slang or
+`:shortcode:`; matching covers exact/prefix/word hits, fuzzy subsequences and
+one-edit typos. `Tab`/`Shift+Tab` (or `Ctrl+F`/`Ctrl+B`) move sideways,
+`Up`/`Down` keep the column, `PageUp`/`PageDown` move a page, the mouse wheel
+and right-hand scrollbar scroll the grid, `Enter` or a click copies the glyph,
+`Ctrl+P` pins favorites and `Ctrl+T` cycles the six skin tones. On an empty
+query favorites form their own section above recent picks and the rest of the
+catalog. Favorites, recents and skin tone persist in
+`$XDG_STATE_HOME/tanjun/emoji.json`.
 
 ### Themes and appearance
 
@@ -313,9 +325,9 @@ Quickshell build (`toggleLauncher`, `toggleSidebar`, `toggleAudio`,
 `toggleNetwork`, `toggleCalendar`, `toggleBattery`, `toggleStats`,
 `toggleNotify`, `toggleClipboard`, `toggleSettings`, `toggleOverview`,
 `confirmOverview`, `toggleDnd`, `closeMenus`, `lock`, `logout`, `setTheme`,
-...). Launcher view helpers `openStorage`, `openClipboardView` and
-`openTranslator` are also available. `bloodshell ipc list` shows the functions
-registered by the running config.
+...). Launcher view helpers `openStorage`, `openClipboardView`,
+`openTranslator` and `openEmoji` are also available. `bloodshell ipc list`
+shows the functions registered by the running config.
 
 ```sh
 bloodshell ipc call tanjun ping            # ok

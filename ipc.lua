@@ -59,6 +59,11 @@ on("openTranslator", function()
   if l and l.openTranslator then l.openTranslator() end
   return "ok"
 end)
+on("openEmoji", function()
+  local l = mod("launcher")
+  if l and l.openEmoji then l.openEmoji() end
+  return "ok"
+end)
 on("toggleSidebar", function() Ui.toggleSidebar() end)
 on("toggleAudio", function() Ui.togglePopout("audio") end)
 on("toggleNetwork", function() Ui.togglePopout("network") end)
