@@ -657,22 +657,28 @@ local function restCard(innerW, restH)
   local transport = nil
   if player then
     local function control(icon, color, check, fn)
+      local available = check == nil or check ~= false
       return button {
         w = 32, h = 32,
         bg = "transparent",
-        hover_bg = Theme.hot(),
+        hover_bg = available and Theme.hot() or nil,
         radius = Theme.radius,
+        opacity = available and 1 or 0.35,
+        cursor = available and "pointer" or "default",
         on_click = function()
-          if check == nil or check ~= false then fn() end
+          if available then fn() end
         end,
-        text { icon, font = Theme.fontIcons(), size = 12, color = color },
+        text {
+          icon, font = Theme.fontIcons(), size = 12,
+          color = available and color or c.fgSub,
+        },
       }
     end
     transport = row {
       gap = 2,
       align = "center",
       control("", c.fg, player.can_previous, function() media.previous(player.id) end),
-      control(playing and "" or "", c.accent, nil, function() media.play_pause(player.id) end),
+      control(playing and "" or "", c.accent, player.can_play, function() media.play_pause(player.id) end),
       control("", c.fg, player.can_next, function() media.next(player.id) end),
     }
   end
