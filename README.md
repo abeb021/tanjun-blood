@@ -168,8 +168,8 @@ type, and copies the result with `Ctrl+Enter`.
 **Emoji** (`+`) opens a scrollable grid of about 2,000 emoji, ordered by
 category with monochrome symbols last. Search by name, keyword, slang or
 `:shortcode:`; matching covers exact/prefix/word hits, fuzzy subsequences and
-one-edit typos. `Tab`/`Shift+Tab` (or `Ctrl+F`/`Ctrl+B`) move sideways,
-`Up`/`Down` keep the column, `PageUp`/`PageDown` move a page, the mouse wheel
+one-edit typos. `Left`/`Right` (or `Tab`/`Shift+Tab`, `Ctrl+F`/`Ctrl+B`) move
+sideways, `Up`/`Down` keep the column, `PageUp`/`PageDown` move a page, the mouse wheel
 and right-hand scrollbar scroll the grid, `Enter` or a click copies the glyph,
 and `Ctrl+T` cycles the six skin tones. On an empty query favorites form their
 own section above recent picks and the rest of the catalog. Hovering selects a

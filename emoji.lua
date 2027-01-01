@@ -731,6 +731,41 @@ function M.setQuery(q)
   pendingReveal = true
 end
 
+function M.appendText(text)
+  local s = tostring(text or ""):gsub("[%z\1-\31\127]", "")
+  if s == "" then return end
+  local q = tostring(E.query or "")
+  if #q >= 200 then return end
+  if #q + #s > 200 then s = s:sub(1, 200 - #q) end
+  M.setQuery(q .. s)
+end
+
+function M.backspace(clearAll)
+  local q = tostring(E.query or "")
+  if q == "" then return end
+  if clearAll then M.setQuery("") return end
+  local i = #q
+  while i > 1 do
+    local b = q:byte(i)
+    if not b or b < 0x80 or b > 0xBF then break end
+    i = i - 1
+  end
+  M.setQuery(q:sub(1, i - 1))
+end
+
+function M.backspaceWord()
+  local q = tostring(E.query or "")
+  if q == "" then return end
+  local i = #q
+  while i > 0 and q:byte(i) == 32 do i = i - 1 end
+  while i > 0 and q:byte(i) ~= 32 do i = i - 1 end
+  M.setQuery(q:sub(1, i))
+end
+
+function M.clearQuery()
+  if tostring(E.query or "") ~= "" then M.setQuery("") end
+end
+
 function M.cycleTone(dir)
   local n = tonumber(E.skinTone) or 0
   n = (n + (dir or 1)) % 6
@@ -874,6 +909,17 @@ end
 
 function M.movePage(dir)
   M.moveVertical((dir or 1) * math.max(1, lastPageRows or 4))
+end
+
+function M.moveToEdge(dir)
+  local hits = results()
+  local n = #hits
+  if n == 0 then return end
+  local idx = (dir or 1) > 0 and n or 1
+  if idx ~= clamp(tonumber(E.index) or 1, 1, n) then
+    pendingReveal = true
+    E.index = idx
+  end
 end
 
 ---------------------------------------------------------------- rendering
@@ -1099,6 +1145,7 @@ function M.renderBody(opts)
   local footerH = 26
   local mainH = math.max(120, height - headerH - footerH - gap * 2)
   local tone = clamp(math.floor(tonumber(E.skinTone) or 0), 0, 5)
+  local qtext = tostring(E.query or "")
   local _favorites = E.favorites
   local _recents = E.recents
 
@@ -1117,26 +1164,30 @@ function M.renderBody(opts)
       on_click = function() if opts.onBack then opts.onBack() else Ui.closeMenus() end end,
       text { "‹", size = 22, font = Theme.fontUi(), color = c.fg, lines = 1 },
     },
-    input {
+    row {
       key = "emoji-input",
-      text = E.query or "",
-      placeholder = "Search emoji  ·  :shortcode: or name",
-      placeholder_color = c.fgSub,
-      focus = true,
       h = headerH,
       grow = 1,
       shrink = 1,
       pad_x = 11,
+      gap = 0,
+      align = "center",
       bg = c.surface,
       border = c.accent,
       border_width = 1,
       radius = Theme.radius,
-      color = c.fg,
-      font = Theme.fontUi(),
-      size = body,
-      selection_color = Theme.alpha(c.accent, 0.35),
-      on_change = function(t) M.setQuery(t) end,
-      on_submit = function() M.activate() end,
+      cursor = "text",
+      clip = true,
+      text {
+        qtext ~= "" and (qtext .. "▏") or "Search emoji  ·  :shortcode: or name",
+        size = body,
+        font = Theme.fontUi(),
+        color = qtext ~= "" and c.fg or c.fgSub,
+        lines = 1,
+        elide = true,
+        grow = 1,
+        shrink = 1,
+      },
     },
     button {
       key = "emoji-tone",

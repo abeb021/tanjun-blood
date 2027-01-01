@@ -726,7 +726,7 @@ overlay {
   layer = "overlay",
   keyboard = "exclusive",
   namespace = "tanjun-launcher",
-  on_key = function(key)
+  on_key = function(key, typed)
     local mode = modeOf(L.text)
     if key == "Escape" then
       if L.editing then
@@ -742,20 +742,39 @@ overlay {
         Emoji.moveVertical(1)
       elseif key == "Up" then
         Emoji.moveVertical(-1)
-      elseif key == "Tab" or key == "Right" or key == "ctrl+f" then
-        Emoji.moveHorizontal(1)
-      elseif key == "shift+Tab" or key == "Left" or key == "ctrl+b" then
+      elseif key == "Left" or key == "shift+Tab" or key == "ctrl+b" then
         Emoji.moveHorizontal(-1)
+      elseif key == "Right" or key == "Tab" or key == "ctrl+f" then
+        Emoji.moveHorizontal(1)
       elseif key == "PageDown" then
         Emoji.movePage(1)
       elseif key == "PageUp" then
         Emoji.movePage(-1)
+      elseif key == "Home" then
+        Emoji.moveToEdge(-1)
+      elseif key == "End" then
+        Emoji.moveToEdge(1)
+      elseif key == "BackSpace" or key == "shift+BackSpace" then
+        Emoji.backspace(false)
+      elseif key == "ctrl+BackSpace" or key == "ctrl+w" then
+        Emoji.backspaceWord()
+      elseif key == "ctrl+u" then
+        Emoji.clearQuery()
       elseif key == "ctrl+p" then
         Emoji.toggleFavorite()
       elseif key == "ctrl+t" then
         Emoji.cycleTone(1)
-      elseif key == "ctrl+Return" or key == "ctrl+KP_Enter" then
+      elseif key == "Return" or key == "KP_Enter" or key == "ctrl+Return" or key == "ctrl+KP_Enter" then
         Emoji.activate()
+      elseif key == "ctrl+v" or key == "shift+Insert" then
+        pcall(function()
+          clipboard.read(function(t)
+            if Ui.launcher and modeOf(L.text) == "emoji" then Emoji.appendText(t) end
+          end)
+        end)
+      else
+        local chars = tostring(typed or ""):gsub("[%z\1-\31\127]", "")
+        if chars ~= "" then Emoji.appendText(chars) end
       end
     elseif key == "Down" or key == "Tab" then
       nudge(1)
