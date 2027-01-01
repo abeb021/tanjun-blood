@@ -89,6 +89,18 @@ Not only features. The upstream range includes:
 
 For reference, v0.1.5 at 40 s was ~17.3 MB PSS / 21.3 MB RSS, CPU ~0.105–0.21%.
 
+## Why the gain is smaller than upstream’s published numbers
+
+The benchmark was not “wrong” for Tanjun Desktop, but it measures a different workload from the one used for the large upstream reductions. The main reasons:
+
+1. **v0.1.5 already contains most of the earlier engine work.** The bare-metal Vulkan 1.1 default (`01e7ff5`) is already contained in `v0.1.1` through `v0.1.5`, along with the earlier Lua/UI/paint optimizations and lock/PAM changes. The main new performance change between `v0.1.5` and `v0.2.1` is `b7b007f` (idle reclaim / GPU GTT / hot-path reductions, released in `v0.1.6`); `v0.2.0`/`v0.2.1` are mostly features (touch, clipboard history, Bluetooth pairing, motion/springs, templates) and small fixes, not another large memory/CPU jump.
+2. **Different benchmark config and therefore different reclaimable memory.** Upstream’s large memory numbers were measured on a config with a bloodshell `layer = "background"` wallpaper and 15 closed menus. That setup retained ~9 MB of CPU wallpaper pixels and ~41 MB of GPU GTT before the reclaim work. Tanjun uses an external `swaybg` wallpaper, so there is no in-process background layer to evict; the benchmark also did not measure GPU GTT through DRM `fdinfo`. The largest upstream savings are therefore absent from this setup.
+3. **Tanjun’s bar updates `system.cpu`/`system.memory` every 2 seconds.** This keeps fonts, the graphics driver and swapchain/bar buffers warm and prevents the process from staying in deep rest; both old and new versions hit a higher memory floor (~13–17 MB). The upstream “real desktop config” measurement uses a much quieter tick cadence (12 s ticks), where reclaim can free more and stay there. The 2-second updates also exposed the reclaim-scheduling bug documented above.
+4. **The CPU benchmark did not exercise the hot paths that were optimized.** It only measured idle CPU over a 10-second window with 0.1% jiffy resolution (1–3 ticks). The upstream CPU work targets workspace changes at 10/60 Hz, menu opening/animations, pointer movement over the bar, clipboard scrolling, config reload and multi-monitor updates. A 0.1% vs 0.3% idle figure is a handful of ticks and does not reflect those interactive workloads.
+5. **Different hardware and host conditions.** Upstream numbers were recorded on an Intel Core Ultra 9 288V with Intel Arc graphics; this machine is an Intel Core i5-12450H with ADL GT2 integrated graphics. Driver memory accounting, page reclaim behavior and GPU GTT costs differ. The host also had background desktop load (Firefox/OpenCode), which added noise to startup and CPU measurements; clean 5-run startup medians were ~54–57 ms for all three builds.
+
+To reproduce the maintainer’s headline deltas specifically, the right check would be the upstream `bench/compare.py` / `bench/mem.py` suite against `bench/config` (in-process wallpaper layer, six menus, GTT/private-memory breakdown, and the interactive CPU scenarios), not the Tanjun bar-only workload.
+
 ## Remaining work / notes
 
 - The fork fixes eliminate the 50+ MB RSS spikes and the bimodal idle-memory behavior. Idle PSS/RSS are ~13–14 MB / ~14–17 MB on this config, better than v0.1.5.
