@@ -86,6 +86,10 @@ local E = state {
   skinTone = initialTone,
 }
 
+-- Keyboard navigation asks the grid to reveal the selected row; hover and favorite edits keep
+-- the current scroll position instead of jumping.
+local pendingReveal = false
+
 local function savePersisted()
   local favorites, recents = {}, {}
   for _, g in ipairs(E.favorites or {}) do favorites[#favorites + 1] = tostring(g) end
@@ -699,13 +703,6 @@ local function results()
   return cache.hits, cache.favCount
 end
 
-local function findHit(hits, glyph)
-  for i, e in ipairs(hits) do
-    if e.glyph == glyph then return i end
-  end
-  return nil
-end
-
 local function selectedEntry()
   local hits = results()
   if #hits == 0 then return nil end
@@ -731,6 +728,7 @@ function M.setQuery(q)
   if E.query == nextQ then return end
   E.query = nextQ
   E.index = 1
+  pendingReveal = true
 end
 
 function M.cycleTone(dir)
@@ -751,12 +749,14 @@ function M.toggleFavorite()
     if g == glyph then removed = true else nextFav[#nextFav + 1] = g end
   end
   if not removed then nextFav[#nextFav + 1] = glyph end
+  local hitsBefore = results()
+  local oldIndex = clamp(tonumber(E.index) or 1, 1, math.max(#hitsBefore, 1))
   E.favorites = nextFav
   version = version + 1
   savePersisted()
   local hits = results()
-  local idx = findHit(hits, glyph)
-  if idx then E.index = idx end
+  pendingReveal = false
+  if #hits > 0 then E.index = clamp(oldIndex, 1, #hits) end
 end
 
 local function recordRecent(glyph)
@@ -784,6 +784,7 @@ end
 function M.select(pos)
   local hits = results()
   if #hits == 0 then return end
+  pendingReveal = false
   E.index = clamp(tonumber(pos) or 1, 1, #hits)
 end
 
@@ -849,7 +850,9 @@ function M.moveHorizontal(dx)
   local n = #hits
   if n == 0 then return end
   local idx = clamp(tonumber(E.index) or 1, 1, n)
-  E.index = clamp(idx + (dx or 0), 1, n)
+  local nextIdx = clamp(idx + (dx or 0), 1, n)
+  if nextIdx ~= idx then pendingReveal = true end
+  E.index = nextIdx
 end
 
 function M.moveVertical(delta)
@@ -863,7 +866,10 @@ function M.moveVertical(delta)
   local total = totalRowsFor(n, cols, favCount or 0, sectioned)
   local nr = clamp(row + delta, 0, total - 1)
   local np = rowColToPos(nr, col, n, cols, favCount or 0, sectioned)
-  if np then E.index = np end
+  if np and np ~= idx then
+    pendingReveal = true
+    E.index = np
+  end
 end
 
 function M.movePage(dir)
@@ -931,7 +937,7 @@ local emojiGrid = component(function(p)
   local reveal = p.selected and top[p.selected + 1] and { top[p.selected], top[p.selected + 1] - top[p.selected] - gap } or nil
   local at = reveal and reveal[1]
   local from = m.first
-  if at and at ~= m.at then
+  if p.reveal and at and at ~= m.at then
     from = math.min(math.max(from, at + reveal[2] - p.h), at)
     from = math.max(0, math.min(from, maxScroll))
     m.seek = from
@@ -1028,6 +1034,8 @@ local emojiGrid = component(function(p)
       y = 0,
       w = GRID_RESERVE,
       h = viewH,
+      align = "start",
+      justify = "start",
       bg = "transparent",
       cursor = "grab",
       on_drag = onBarDrag,
@@ -1168,10 +1176,13 @@ function M.renderBody(opts)
         break
       end
     end
+    local revealSelection = pendingReveal
+    pendingReveal = false
     mainNode = col {
       w = width, h = mainH, align = "stretch",
       emojiGrid {
         items = items,
+        reveal = revealSelection,
         row = function(item) return itemHeight(item) end,
         h = mainH,
         w = width,
