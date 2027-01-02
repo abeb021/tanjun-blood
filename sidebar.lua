@@ -16,6 +16,9 @@ local GLYPH = {
 
 local S = state {
   cpuOpen = false,
+  memOpen = false,
+  memTop = {},
+  memLoading = false,
   netOpen = true,
   presetsOpen = false,
   entries = {},
@@ -445,6 +448,19 @@ local function playerCard(c)
   return row(pc)
 end
 
+local memScanToken = 0
+local function loadMemoryReport()
+  memScanToken = memScanToken + 1
+  local token = memScanToken
+  S.memLoading = true
+  local ok = pcall(system.top_memory, function(list)
+    if token ~= memScanToken then return end
+    S.memTop = type(list) == "table" and list or {}
+    S.memLoading = false
+  end)
+  if not ok then S.memLoading = false end
+end
+
 local function hostBlock(c)
   local cpu = tonumber(system.cpu) or 0
   local mem = system.memory or {}
@@ -462,6 +478,15 @@ local function hostBlock(c)
   }
   local ramMeter = meterRow {
     key = "host-ram", icon = GLYPH.ram, value = ramText, ratio = ratio, danger = ratio >= 0.9, w = halfW,
+    on_click = function()
+      S.memOpen = not S.memOpen
+      if S.memOpen then
+        loadMemoryReport()
+      else
+        memScanToken = memScanToken + 1
+        S.memLoading = false
+      end
+    end,
   }
   local rows = { row { gap = 12, align = "start", cpuMeter, ramMeter } }
 
@@ -488,6 +513,50 @@ local function hostBlock(c)
         }
       end
       rows[#rows + 1] = col(list)
+    end
+  end
+
+  if S.memOpen then
+    local mb = 1024 * 1024
+    local usedMB = used / mb
+    local totalMB = total / mb
+    local freeMB = math.max(0, totalMB - usedMB)
+    local swapUsedMB = (tonumber(mem.swap_used) or 0) / mb
+    local swapTotalMB = (tonumber(mem.swap_total) or 0) / mb
+    rows[#rows + 1] = text {
+      string.format("RAM %.0f / %.0f MB  ·  %.1f%% used", usedMB, totalMB, ratio * 100),
+      lines = 1, size = 10, color = c.fgSub, font = uiFont(), tnum = true,
+    }
+    rows[#rows + 1] = text {
+      string.format("free %.0f MB  ·  swap %.0f / %.0f MB", freeMB, swapUsedMB, swapTotalMB),
+      lines = 1, size = 10, color = c.fgSub, font = uiFont(), tnum = true,
+    }
+    if S.memLoading then
+      rows[#rows + 1] = row {
+        h = 18, gap = 6, align = "center",
+        spinner { size = 12, color = c.accent },
+        text { "measuring programs…", lines = 1, size = 10, color = c.fgSub, font = uiFont() },
+      }
+    elseif #(S.memTop or {}) > 0 then
+      rows[#rows + 1] = text {
+        "top programs · PSS", lines = 1, size = 10, color = c.fgSub, font = uiFont(),
+      }
+      for i, item in ipairs(S.memTop) do
+        local name = item and tostring(item.name or "?") or "?"
+        local value = item and tonumber(item.memory) or 0
+        rows[#rows + 1] = row {
+          key = "memproc-" .. tostring(i), h = 18, gap = 6, align = "center",
+          text { name, grow = 1, shrink = 1, lines = 1, size = 11, color = c.fg, font = fontFor(name), elide = true },
+          text {
+            string.format("%.1f MB", value / mb), w = 66, size = 11,
+            text_align = "end", color = c.fgSub, font = uiFont(), tnum = true,
+          },
+        }
+      end
+    else
+      rows[#rows + 1] = text {
+        "no program memory report", lines = 1, size = 10, color = c.fgSub, font = uiFont(),
+      }
     end
   end
 
@@ -761,6 +830,9 @@ if type(initialFolder) == "string" and initialFolder ~= "" then S.folder = initi
 watch(function() return Ui.sidebar end, function(open)
   if not open then
     S.cpuOpen = false
+    S.memOpen = false
+    S.memLoading = false
+    memScanToken = memScanToken + 1
     S.presetsOpen = false
     if Ui.wallsOpen then Ui.wallsOpen = false end
   end

@@ -185,8 +185,8 @@ Deep Blue, Emerald, Golden Amber, Fiery Sunset, Rose Pink, Blood, Mocha and
 Macchiato. **From wall** generates a palette from the current wallpaper with
 `matugen`. Minimal and Chrome styles, UI/JP/icon fonts, motion presets, bar
 edge, Material/glass blur and hover menus are configurable from settings and
-the sidebar drawer, alongside real per-core host meters, presets, DND and a
-wallpaper picker.
+the sidebar drawer, alongside real per-core CPU meters, clickable memory
+usage reports in MB with top programs, presets, DND and a wallpaper picker.
 
 ### Compositor layout and keybinds
 
